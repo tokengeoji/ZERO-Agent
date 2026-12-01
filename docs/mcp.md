@@ -40,7 +40,7 @@ stdio 클라이언트 설정 예시의 경로를 실제 체크아웃 경로로 �
       "command": "uv",
       "args": [
         "--directory",
-        "/absolute/path/to/BeMyAgent",
+        "/absolute/path/to/ZERO-Agent",
         "run",
         "zero-mcp"
       ]

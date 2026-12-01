@@ -1,6 +1,6 @@
 # ZERO Agent
 
-GitHub 저장소: [tokengeoji/BeMyAgent](https://github.com/tokengeoji/BeMyAgent)
+GitHub 저장소: [tokengeoji/ZERO-Agent](https://github.com/tokengeoji/ZERO-Agent)
 
 **실제 경제적 기회를 찾고, 근거와 비용을 검토하고, 신청·작업 준비를 이어주는 통합 Agent.**
 
@@ -13,8 +13,8 @@ GitHub 저장소: [tokengeoji/BeMyAgent](https://github.com/tokengeoji/BeMyAgent
 Python 3.11–3.13과 [uv](https://docs.astral.sh/uv/getting-started/installation/)를 사용합니다.
 
 ```bash
-git clone https://github.com/tokengeoji/BeMyAgent.git
-cd BeMyAgent
+git clone https://github.com/tokengeoji/ZERO-Agent.git
+cd ZERO-Agent
 cp .env.example .env
 uv sync --frozen --extra dev --extra observability
 uv run zero-agent doctor

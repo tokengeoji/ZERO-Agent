@@ -30,7 +30,7 @@
 | 실제 이용자 OCR 정확도 | 동의받은 실이미지 데이터 미확보 |
 | 브라우저 시각·클릭 검수 | 실행 환경의 Chromium 바이너리 부재 및 브라우저 다운로드 불가로 완료하지 못함. 웹 문법·REST 검증만 완료 |
 | Docker build/run | Docker 실행기 부재. 구성 파일만 작성 |
-| GitHub Actions | 저장소 업로드 이후 실행 필요 |
+| GitHub Actions | 2026-12-01 실제 원격 CI 성공. 구현 커밋 `576d2d2`, [실행 기록](https://github.com/tokengeoji/ZERO-Agent/actions/runs/46635406368) |
 | 대회 빌더 배포 | 12월 4일 예정 기술 공개 이후 검증 필요 |
 | 실제 환불·외부 제출·지급 | 이 초기 구현의 지원 기능이 아님 |
 

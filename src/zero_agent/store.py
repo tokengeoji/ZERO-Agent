@@ -120,11 +120,16 @@ class Store:
         return sum((Decimal(row["cost_krw"] if row["cost_krw"] is not None else row["reserved_krw"])
                     for row in rows), Decimal("0"))
 
-    def reserve(self, run_id: str, model: str, amount: Decimal, daily_limit: Decimal, run_limit: Decimal) -> str:
+    def reserve(self, run_id: str, model: str, amount: Decimal, daily_limit: Decimal, run_limit: Decimal,
+                daily_request_limit: int | None = None, per_minute_request_limit: int | None = None) -> str:
         if not amount.is_finite() or amount < 0:
             raise ValueError("Reservation must be finite and non-negative")
+        for limit in (daily_request_limit, per_minute_request_limit):
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise ValueError("Request limits must be positive integers")
         cost_id = uuid4().hex
-        day = utcnow().astimezone(ZoneInfo("Asia/Seoul")).date().isoformat()
+        now = utcnow()
+        day = now.astimezone(ZoneInfo("Asia/Seoul")).date().isoformat()
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             daily_rows = conn.execute("SELECT * FROM costs WHERE day_kst=?", (day,)).fetchall()
@@ -133,8 +138,20 @@ class Store:
                 raise BudgetExceeded("일일 AI 예산을 초과하므로 호출하지 않았습니다.")
             if self._cost_sum(run_rows) + amount > run_limit:
                 raise BudgetExceeded("이번 작업의 AI 예산을 초과하므로 호출하지 않았습니다.")
+            # Attempts (including failed/unknown requests) consume free-provider quotas.
+            # Provider free daily quotas reset in UTC; monetary budgets retain KST.
+            if daily_request_limit is not None:
+                utc_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+                count = conn.execute("SELECT COUNT(*) FROM costs WHERE created_at>=?", (utc_start,)).fetchone()[0]
+                if count >= daily_request_limit:
+                    raise BudgetExceeded("무료 모델의 앱 일일 호출 한도에 도달했습니다. 다음 UTC 날짜에 다시 시도하세요.")
+            if per_minute_request_limit is not None:
+                recent = (now - timedelta(seconds=60)).isoformat()
+                count = conn.execute("SELECT COUNT(*) FROM costs WHERE created_at>?", (recent,)).fetchone()[0]
+                if count >= per_minute_request_limit:
+                    raise BudgetExceeded("무료 모델의 앱 분당 호출 한도에 도달했습니다. 잠시 후 다시 시도하세요.")
             conn.execute("INSERT INTO costs VALUES (?,?,?,?,?,?,NULL,NULL,NULL,?,'')", (
-                cost_id, run_id, model, day, "reserved", str(amount), utcnow().isoformat()
+                cost_id, run_id, model, day, "reserved", str(amount), now.isoformat()
             ))
         return cost_id
 
@@ -148,6 +165,11 @@ class Store:
                 input_tokens, output_tokens, note, cost_id,
             ))
 
+    def has_model_attempt(self, run_id: str) -> bool:
+        """A reservation is the conservative boundary before an inference request is sent."""
+        with self.connect() as conn:
+            return conn.execute("SELECT 1 FROM costs WHERE run_id=? LIMIT 1", (run_id,)).fetchone() is not None
+
     def cost_summary(self) -> dict:
         day = utcnow().astimezone(ZoneInfo("Asia/Seoul")).date().isoformat()
         with self.connect() as conn:
@@ -159,8 +181,10 @@ class Store:
             "unresolved_reservations_krw": str(self._cost_sum(unresolved)),
             "daily_committed_krw": str(self._cost_sum([row for row in rows if row["day_kst"] == day])),
             "call_count": len(rows), "unknown_cost_calls": len(unresolved),
-            "cost_basis": "provider usage × configured rates; not an invoice",
+            "cost_basis": "provider-reported cost or usage × verified/configured rates; not an invoice",
             "recent_calls": [dict(row) for row in rows[:50]],
+            "provider_reported_costs": self.list("llm_provider_cost", 50),
+            "free_cost_guards": self.list("llm_free_cost_guard", 10),
         }
 
     def record_outcome(self, request: OutcomeRequest) -> dict:

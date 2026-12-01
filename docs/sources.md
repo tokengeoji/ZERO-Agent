@@ -72,3 +72,20 @@ Langfuse 문서는 모델 사용량과 비용을 관측하는 방법을 설명�
 - 확인되지 않은 시장 통계와 외부 플랫폼 보상 공급량.
 
 실제 측정 보고서는 실행 날짜·입력 집합·코드 커밋·환경·API 모델·단가·실패 건수를 포함해 별도로 작성한다.
+
+## 7. 무료 모델과 자동 연결의 공식 근거 (v0.2)
+
+확인일: 2026-12-01 KST. 공식 문서와 공개 모델 목록 확인은 실제 이용자 로그인·추론 성공과 구분한다.
+
+| 출처 | 반영한 근거 |
+|---|---|
+| [OpenRouter OAuth PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth) | S256, state, localhost callback, 사용자 동의 후 code/key 교환 |
+| [OpenRouter 실제 모델 목록](https://openrouter.ai/api/v1/models) | 현재 ID·가격·지원 파라미터. 고정 모델 목록을 서비스에 심지 않음 |
+| [모델 API 명세](https://openrouter.ai/docs/api-reference/models/get-models) | 공개 목록과 모델 속성 해석 |
+| [제공자 라우팅](https://openrouter.ai/docs/guides/routing/provider-selection) | max_price, require_parameters, allow_fallbacks |
+| [무료 라우터](https://openrouter.ai/docs/guides/routing/routers/free-router) | 무료 모델 경로와 기능 조건 |
+| [사용 한도](https://openrouter.ai/docs/api-reference/limits) | 계정의 실제 무료 요청 잔여 정보·한도 오류 |
+| [Ollama 설치 모델 목록](https://docs.ollama.com/api/tags) | 설치되어 있는 모델 탐색 |
+| [Ollama OpenAI 호환](https://docs.ollama.com/openai) | 로컬 호환 API·JSON·요청 방식 |
+
+모델 목록의 누락 가격을 관측된 0원으로 바꾸지 않는다. 명시된 토큰 가격을 확인하고 요청 시 0원 가격 제한을 적용한다. 공식 목록의 `:free` 또는 무료 라우터와 응답 기능 조건을 만족한 모델만 후보로 삼는다. 자세한 한계와 비용 출처는 [free-models.md](free-models.md)에 기록한다.

@@ -10,10 +10,11 @@
 </head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="/" aria-label="ZERO 홈"><span class="brand-mark">Z</span>ZERO<span class="version">0.1</span></a>
+    <a class="brand" href="/" aria-label="ZERO 홈"><span class="brand-mark">Z</span>ZERO<span class="version">0.2</span></a>
     <div class="workspace-label">PERSONAL WORKSPACE</div>
     <nav aria-label="주 메뉴">
-      <button class="nav-link active" data-page="overview"><span>◈</span>대시보드</button>
+      <button class="nav-link active" data-page="today"><span>↗</span>오늘 할 일</button>
+      <button class="nav-link" data-page="overview"><span>◈</span>대시보드</button>
       <button class="nav-link" data-page="discover"><span>⌕</span>기회 탐색</button>
       <button class="nav-link" data-page="plan"><span>☷</span>실행 계획</button>
       <button class="nav-link" data-page="ledger"><span>▤</span>성과 · 비용</button>
@@ -21,26 +22,39 @@
     <div class="sidebar-bottom"><div class="dot-row"><i class="dot"></i>근거부터, 실행까지</div><p>확인한 정보로 계획하고<br>기록한 결과로 평가합니다.</p><button id="open-settings" class="subtle-btn">연결 설정 ↗</button></div>
   </aside>
   <div class="workspace">
-    <header class="topbar"><div class="breadcrumb">내 워크스페이스 <span>/</span> <strong id="page-label">대시보드</strong></div><div class="top-actions"><span id="connection-badge" class="badge neutral">연결 확인 중</span><button id="refresh" class="icon-btn" aria-label="새로고침">↻</button><span class="avatar">ME</span></div></header>
+    <header class="topbar"><div class="breadcrumb">내 워크스페이스 <span>/</span> <strong id="page-label">오늘 할 일</strong></div><div class="top-actions"><span id="connection-badge" class="badge neutral">연결 확인 중</span><button id="refresh" class="icon-btn" aria-label="새로고침">↻</button><span class="avatar">ME</span></div></header>
     <main>
       <div id="notice" role="status" aria-live="polite" hidden></div>
-      <section class="page active" id="page-overview">
+      <section class="page active" id="page-today">
+        <div class="page-heading"><div><div class="eyebrow">LESS SETUP. MORE DONE.</div><h1>설정부터 준비까지,<br>한 번에 맡기세요.</h1><p>무료 모델을 연결하고, 실제 과업을 찾아 오늘의 준비를 이어갑니다.</p></div><span class="badge good">초기 투입 자본 0원 기준</span></div>
+        <article class="panel mission-panel">
+          <div class="panel-title"><div><h2>오늘 가능한 경제활동 준비</h2><p>공개 과업 탐색 → 조건 검토 → 체크리스트 · 초안 · 마감 일정 준비</p></div></div>
+          <form id="goal-form" class="goal-form"><label class="grow">관심 키워드 <span class="optional-label">선택</span><input name="keyword" maxlength="100" placeholder="예: Python, documentation · 비워두면 전체 탐색"></label><label class="small-field">준비할 후보<select name="max_items"><option value="1">1개</option><option value="3" selected>3개</option><option value="5">5개</option></select></label><button class="primary" type="submit">오늘 할 일 실행 ↗</button></form>
+          <p class="form-note">실제 검색 결과와 준비한 파일을 남깁니다. 보상과 참가 자격은 원문의 확인 수준을 함께 표시합니다.</p>
+        </article>
+        <div class="today-grid">
+          <article class="panel"><div class="panel-title"><div><h2>ZERO가 처리하는 설정</h2><p>모델·요금·연결 시험·작업 기록을 자동으로 준비합니다.</p></div><button id="auto-setup" class="text-btn">상태 확인 ↻</button></div><div id="setup-tasks" aria-live="polite"></div><div class="setup-actions"><button id="connect-free" class="secondary">무료 AI 연결</button><button id="prefer-local" class="text-btn">설치된 로컬 모델 사용</button></div><p class="form-note">무료 외부 모델은 OpenRouter 로그인·동의가 한 번 필요합니다. 사용 중인 로컬 모델이 있으면 먼저 확인합니다.</p></article>
+          <article class="panel"><div class="panel-title"><div><h2>지금 필요한 내 행동</h2><p>본인 확인이나 추가 판단이 필요한 순간을 모아둡니다.</p></div></div><div id="next-action"></div></article>
+        </div>
+        <article class="panel space-top"><div class="panel-title"><div><h2>실행 기록과 준비 결과</h2><p>완료한 단계, 멈춘 이유, 다음 행동을 이어서 확인하세요.</p></div></div><div id="goal-results" aria-live="polite"></div></article>
+      </section>
+      <section class="page" id="page-overview" hidden>
         <div class="page-heading"><div><div class="eyebrow">YOUR ECONOMIC COPILOT</div><h1>작은 기회를,<br class="mobile-break"> 실제 행동으로.</h1><p>지원사업, 유급 과업, 보유한 혜택을 한곳에서 확인하세요.</p></div><button class="primary" id="overview-discover">기회 탐색하기 <span>↗</span></button></div>
         <div class="metrics">
           <article class="metric"><span>수집한 기회</span><strong id="metric-opps">—</strong><small>저장된 실제 입력 · API 데이터</small></article>
           <article class="metric"><span>기록한 수령 · 절감액</span><strong id="metric-reward">—</strong><small>KRW · 사용자 증빙 기록 기준</small></article>
-          <article class="metric"><span>AI 사용 비용</span><strong id="metric-cost">—</strong><small>실제 토큰 사용량 × 설정 단가</small></article>
+          <article class="metric"><span>AI 사용 비용</span><strong id="metric-cost">—</strong><small>제공자 보고 또는 사용량 기준</small></article>
           <article class="metric"><span>진행한 계획</span><strong id="metric-runs">—</strong><small>공통 실행 엔진의 검토 기록</small></article>
         </div>
         <div class="overview-grid">
           <article class="panel"><div class="panel-title"><div><h2>나의 기회</h2><p>출처와 조건을 확인한 뒤 다음 행동을 준비합니다.</p></div><button class="text-btn" id="overview-add">직접 등록 +</button></div><div id="overview-items"></div></article>
-          <article class="panel connection-panel"><div class="panel-title"><h2>데이터 연결</h2><span class="badge neutral">ENV</span></div><div id="connector-status"></div><div class="tip"><strong>연결 전에도 시작할 수 있어요</strong><p>실제 공고와 정책을 직접 등록하면 계획, 체크리스트, 마감 일정 생성이 가능합니다.</p></div></article>
+          <article class="panel connection-panel"><div class="panel-title"><h2>데이터 연결</h2><span class="badge neutral">자동 설정</span></div><div id="connector-status"></div><div class="tip"><strong>공개 데이터로 바로 시작하세요</strong><p>저장소 목록 없이 과업을 탐색합니다. 추가 연결은 필요한 기능에서 안내합니다.</p></div></article>
         </div>
         <article class="flow-banner"><span class="flow-icon">↗</span><div><h3>하나의 흐름, 다양한 경제활동</h3><p>공식 근거 수집 → 조건 검토 → 비용 비교 → 실행 준비 → 성과 기록</p></div><span class="badge light">LangGraph · MCP</span></article>
       </section>
       <section class="page" id="page-discover" hidden>
         <div class="page-heading"><div><div class="eyebrow">DISCOVER</div><h1>기회 탐색</h1><p>공식 API 또는 직접 확인한 원문에서 시작합니다.</p></div><button class="primary" id="add-opportunity">실제 공고 등록 +</button></div>
-        <article class="panel"><form id="discover-form" class="discovery-form"><label>출처<select name="source"><option value="all">정부24 + GitHub</option><option value="gov24">정부24 공공서비스</option><option value="github">GitHub bounty 이슈</option></select></label><label class="grow">키워드<input name="keyword" placeholder="가져온 페이지에서 검색할 키워드"></label><label class="small-field">페이지<input name="page" type="number" min="1" max="100" value="1"></label><button class="primary" type="submit">데이터 가져오기</button></form><p class="form-note">설정한 저장소와 API의 한 페이지를 조회합니다. 키워드는 받은 페이지에서 필터링합니다.</p><div id="discovery-results"></div></article>
+        <article class="panel"><form id="discover-form" class="discovery-form"><label>출처<select name="source"><option value="github">GitHub 공개 bounty 이슈</option><option value="all">GitHub + 정부24</option><option value="gov24">정부24 공공서비스</option></select></label><label class="grow">키워드<input name="keyword" placeholder="가져온 페이지에서 검색할 키워드"></label><label class="small-field">페이지<input name="page" type="number" min="1" max="100" value="1"></label><button class="primary" type="submit">데이터 가져오기</button></form><p class="form-note">GitHub 공개 과업은 계정이나 저장소 설정 없이 조회합니다. 키워드는 받은 페이지에서 필터링합니다.</p><div id="discovery-results"></div></article>
         <div class="section-heading"><h2>수집된 항목 <span id="item-count" class="count">0</span></h2><button id="open-ocr" class="secondary">이미지에서 텍스트 추출</button></div><div id="opportunity-list"></div>
       </section>
       <section class="page" id="page-plan" hidden>
@@ -55,7 +69,7 @@
       <footer>ZERO Agent <span>·</span> 근거 기반 경제활동 준비 <span>·</span> <a href="/docs" target="_blank" rel="noopener">API 문서 ↗</a></footer>
     </main>
   </div>
-  <dialog id="settings-dialog"><form id="settings-form"><div class="dialog-head"><h2>연결 설정</h2><button type="button" class="close-dialog icon-btn" aria-label="닫기">×</button></div><p>제공자 API 키는 서버의 <code>.env</code>에 입력합니다. 이 화면에는 앱 접속용 토큰만 입력하세요.</p><label>앱 접속 토큰<input type="password" name="token" autocomplete="off" placeholder="API_AUTH_TOKEN · 로컬 전용은 생략 가능"></label><p class="form-note">토큰은 현재 페이지 메모리에만 보관합니다. 새로고침하면 다시 입력해야 합니다.</p><button class="primary full" type="submit">연결</button></form></dialog>
+  <dialog id="settings-dialog"><div class="dialog-head"><h2>추가 연결</h2><button type="button" class="close-dialog icon-btn" aria-label="닫기">×</button></div><p>이 컴퓨터의 앱 인증과 기본 기록은 자동으로 준비됩니다. 무료 AI는 오늘 할 일 화면에서 연결하세요.</p><details><summary>정부24 혜택까지 찾아보기</summary><p class="form-note">공공데이터포털에서 본인 계정의 활용 신청이 필요합니다. 발급받은 키를 연결하면 유효성 검사와 저장은 ZERO가 처리합니다.</p><a href="https://www.data.go.kr/data/15113968/openapi.do" target="_blank" rel="noopener noreferrer">공식 활용 신청 열기 ↗</a><form id="gov24-form"><label>발급받은 Decoding 인증키<input name="key" type="password" minlength="8" maxlength="512" autocomplete="off" required></label><button type="submit" class="secondary">연결 시험 · 저장</button></form></details><details><summary>다른 컴퓨터에서 접속하는 경우</summary><form id="settings-form"><label>관리자가 발급한 앱 접속 토큰<input type="password" name="token" autocomplete="off"></label><p class="form-note">접속 토큰은 현재 화면의 메모리에만 보관합니다.</p><button class="secondary full" type="submit">연결</button></form></details></dialog>
   <dialog id="opportunity-dialog" class="wide-dialog"><form id="opportunity-form"><div class="dialog-head"><h2>실제 공고 · 혜택 등록</h2><button type="button" class="close-dialog icon-btn" aria-label="닫기">×</button></div><p>확인되지 않은 값은 빈칸으로 남겨주세요. 입력 내용은 사용자 제공 정보로 표시됩니다.</p><div class="form-grid"><label>유형<select name="kind"><option value="grant">지원사업 · 장학금</option><option value="bounty">유급 과업</option><option value="coupon">상품권 · 환급</option><option value="event">이벤트 · 보상</option><option value="saving">비용 절감</option></select></label><label>제목<input name="title" maxlength="300" required></label><label class="span-2">공식 원문 URL<input type="url" name="source_url" placeholder="https://" required></label><label class="span-2">원문에서 확인한 내용<textarea name="summary" rows="4" maxlength="10000" required placeholder="지원 내용, 제출 조건 등. 쿠폰번호·개인식별자는 지우세요."></textarea></label><label>보상 기준액 (미확인 시 빈칸)<input name="reward_amount" type="number" step="0.01" min="0"></label><label>통화<select name="currency"><option>KRW</option><option>USD</option></select></label><label>필요 초기 자본<input name="upfront_cost" type="number" step="0.01" min="0"></label><label>수수료<input name="fee" type="number" step="0.01" min="0"></label><label>직접 할 일의 시간 (분)<input name="human_minutes" type="number" step="0.1" min="0"></label><label>마감 일시 (내 기기 시간)<input name="deadline" type="datetime-local"></label><label>참가 자격<select name="eligibility"><option value="unknown">미확인</option><option value="eligible">직접 확인 · 해당</option><option value="ineligible">직접 확인 · 불가</option></select></label><label>자동화 허용<select name="automation_permission"><option value="unknown">미확인</option><option value="allowed">원문상 허용 확인</option><option value="prohibited">원문상 금지</option></select></label><label class="span-2">자격 판단 근거<input name="eligibility_reason" placeholder="직접 확인한 조항·조건"></label></div><div class="dialog-actions"><button type="button" class="secondary close-dialog">취소</button><button class="primary" type="submit">등록하기</button></div></form></dialog>
   <dialog id="detail-dialog" class="wide-dialog"><div class="dialog-head"><h2 id="detail-title">항목 상세</h2><button class="close-dialog icon-btn" aria-label="닫기">×</button></div><div id="detail-body"></div></dialog>
   <dialog id="output-dialog" class="wide-dialog"><div class="dialog-head"><h2 id="output-title">준비 결과</h2><button class="close-dialog icon-btn" aria-label="닫기">×</button></div><pre id="output-content" class="output-text"></pre><div class="dialog-actions"><button id="download-output" class="secondary">파일로 저장</button><button class="primary close-dialog">확인</button></div></dialog>

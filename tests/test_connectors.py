@@ -26,15 +26,14 @@ def github_record(**changes):
     return record | changes
 
 
-def test_unconfigured_sources_make_no_network_requests():
+def test_unconfigured_government_source_makes_no_network_request():
     async def scenario():
         def unexpected(request):
             pytest.fail("unconfigured source must not call network")
         async with httpx.AsyncClient(transport=httpx.MockTransport(unexpected)) as client:
             gov = await Gov24Connector(client=client).fetch()
-            git = await GithubBountyConnector(client=client).fetch()
-            assert gov.status == git.status == "not_configured"
-            assert gov.opportunities == git.opportunities == []
+            assert gov.status == "not_configured"
+            assert gov.opportunities == []
     run(scenario())
 
 
@@ -123,6 +122,34 @@ def test_github_repos_scope_and_no_claimed_reward_from_title():
         assert item.automation_permission == "unknown"
         assert not item.metadata["bounty_verified"]
         assert "불완전" in result.message
+    run(scenario())
+
+
+def test_github_discovers_public_repositories_without_setup_or_token():
+    async def scenario():
+        def respond(request):
+            assert request.url.params["q"] == "is:issue is:open label:bounty is:public"
+            assert "Authorization" not in request.headers
+            return httpx.Response(200, json={"items": [github_record(), github_record(
+                html_url="https://github.com/another-test-owner/another-test-repo/issues/2") ]})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            result = await GithubBountyConnector(client=client).fetch()
+        assert result.status == "ok"
+        assert {item.metadata["repository"] for item in result.opportunities} == {
+            "test-owner/test-repo", "another-test-owner/another-test-repo"}
+        assert all(item.metadata["discovery_scope"] == "public_github" for item in result.opportunities)
+        assert all(item.reward_amount is None and item.automation_permission == "unknown" for item in result.opportunities)
+    run(scenario())
+
+
+@pytest.mark.parametrize("url", ["https://github.com.evil.example/a/b/issues/1", "https://github.com/a/b/issues/1?key=x",
+                                 "http://github.com/a/b/issues/1", "https://github.com/a%20x/b/issues/1"])
+def test_global_discovery_still_rejects_invalid_source_urls(url):
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(
+                200, json={"items": [github_record(html_url=url)]}))) as client:
+            result = await GithubBountyConnector(client=client).fetch()
+        assert result.status == "error" and result.opportunities == []
     run(scenario())
 
 

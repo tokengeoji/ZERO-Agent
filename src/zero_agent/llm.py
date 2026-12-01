@@ -6,7 +6,7 @@ import hashlib
 import json
 import time
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -18,9 +18,10 @@ from .config import Settings
 from .connectors.ocr import redact_sensitive_text
 from .models import Opportunity, StrictModel
 from .observability import Telemetry
+from .providers import OLLAMA_BASE_URL, OPENROUTER_BASE_URL, ProviderCatalog, nonnegative_decimal
 from .store import BudgetExceeded, Store
 
-PROMPT_VERSION = "zero-assist-2026-12-01-v1"
+PROMPT_VERSION = "zero-assist-2026-12-01-v2"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 INPUT_OVERHEAD_TOKENS = 1024
 
@@ -79,6 +80,10 @@ class Route:
 class ProviderFailure(Exception):
     """Only safe, non-provider text is stored in this exception."""
 
+    def __init__(self, message: str, call: dict | None = None):
+        super().__init__(message)
+        self.call = call
+
 
 class OutputRejected(Exception):
     pass
@@ -128,6 +133,19 @@ def _usage(payload: dict) -> tuple[int | None, int | None]:
     return tokens
 
 
+def _strict_schema(value):
+    """Require nullable fields as well, as expected by strict JSON-schema providers."""
+    if isinstance(value, list):
+        return [_strict_schema(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    result = {key: _strict_schema(item) for key, item in value.items() if key != "default"}
+    if result.get("type") == "object":
+        result["required"] = list(result.get("properties", {}))
+        result["additionalProperties"] = False
+    return result
+
+
 class LlmService:
     def __init__(self, settings: Settings, store: Store, client: httpx.AsyncClient | None = None):
         self.settings = settings
@@ -137,6 +155,9 @@ class LlmService:
 
     def _route(self, tier: Literal["cheap", "strong"]) -> Route | None:
         model = getattr(self.settings, f"llm_model_{tier}").strip()
+        if self.settings.llm_provider in {"openrouter_free", "ollama"}:
+            # These prices are usable only after _preflight verifies the current catalog/local installation.
+            return Route(model, Decimal("0"), Decimal("0")) if model else None
         input_price = getattr(self.settings, f"llm_{tier}_input_usd_per_million")
         output_price = getattr(self.settings, f"llm_{tier}_output_usd_per_million")
         if not model or input_price is None or output_price is None or self.settings.usd_krw is None:
@@ -144,6 +165,10 @@ class LlmService:
         return Route(model, input_price, output_price)
 
     def _endpoint(self) -> str | None:
+        if self.settings.llm_provider == "openrouter_free":
+            return OPENROUTER_BASE_URL + "/chat/completions"
+        if self.settings.llm_provider == "ollama":
+            return OLLAMA_BASE_URL + "/chat/completions"
         try:
             url = urlsplit(self.settings.llm_base_url)
             if (url.scheme != "https" or not url.hostname or url.username or url.password
@@ -155,59 +180,184 @@ class LlmService:
         except (ValueError, httpx.InvalidURL):
             return None
 
-    def _request(self, route: Route, system: str, data: dict) -> dict:
-        return {"model": route.model, "messages": [
+    def _request(self, route: Route, system: str, data: dict, token_limit: int | None = None) -> dict:
+        token_field = "max_completion_tokens" if self.settings.llm_provider == "custom" else "max_tokens"
+        payload = {"model": route.model, "messages": [
             {"role": "system", "content": system}, {"role": "user", "content": _json(data)},
-        ], "max_completion_tokens": self.settings.llm_max_output_tokens,
+        ], token_field: token_limit or self.settings.llm_max_output_tokens,
             "response_format": {"type": "json_object"}, "stream": False}
+        if self.settings.llm_provider == "openrouter_free":
+            payload["provider"] = {
+                "allow_fallbacks": False, "require_parameters": True,
+                "max_price": {"prompt": 0, "completion": 0, "request": 0, "image": 0},
+            }
+        return payload
+
+    def _configuration_message(self, route: Route | None, endpoint: str | None) -> str | None:
+        if self.settings.llm_provider == "ollama":
+            return None if route and endpoint else "연결 준비에서 설치된 로컬 모델을 확인하세요."
+        if not self.settings.llm_api_key.get_secret_value():
+            return "연결 준비에서 모델 계정을 연결하세요."
+        if route is None or endpoint is None:
+            return ("LLM API 키, HTTPS 주소, 해당 모델의 입출력 단가와 USD_KRW를 설정하세요."
+                    if self.settings.llm_provider == "custom" else "연결 준비에서 현재 사용 가능한 무료 모델을 선택하세요.")
+        return None
+
+    def _krw(self, usd: Decimal) -> Decimal | None:
+        if usd == 0:
+            return Decimal("0")
+        if self.settings.usd_krw is None:
+            return None
+        try:
+            return usd * self.settings.usd_krw
+        except DecimalException:
+            return None
+
+    async def _preflight(self, client: httpx.AsyncClient, route: Route, payload: dict,
+                         schema: dict) -> tuple[dict, dict | None]:
+        provider = self.settings.llm_provider
+        if provider == "custom":
+            return payload, None
+        if self.store.get("llm_free_cost_guard", provider):
+            raise ProviderFailure("무료 호출에서 실제 과금이 보고되어 해당 연결을 중지했습니다. 비용 기록과 제공자 계정을 확인하세요.")
+        catalog = ProviderCatalog(client)
+        listing = await (catalog.openrouter_models() if provider == "openrouter_free" else catalog.ollama_models())
+        if listing["status"] != "ok":
+            raise ProviderFailure("현재 모델 목록을 확인하지 못해 호출하지 않았습니다. " + listing["message"])
+        model = next((item for item in listing["models"] if item["id"] == route.model), None)
+        if model is None:
+            message = ("선택한 모델의 무료 요금과 JSON 지원을 현재 목록에서 확인하지 못했습니다."
+                       if provider == "openrouter_free" else "선택한 로컬 모델의 설치 상태를 확인하지 못했습니다.")
+            raise ProviderFailure(message + " 연결 준비를 다시 실행하세요.")
+        checked = {"source": listing["source"], "checked_at": listing["fetched_at"],
+                   "model": model["id"], "pricing_verified": model["pricing_verified"],
+                   "pricing_scope": model.get("pricing_scope", model.get("cost_scope")),
+                   "request_price_reported": model.get("request_price_reported")}
+        request = dict(payload)
+        output_tokens = request["max_tokens"]
+        maximum = model.get("max_completion_tokens")
+        if maximum is not None:
+            output_tokens = min(output_tokens, maximum)
+            request["max_tokens"] = output_tokens
+        if provider == "openrouter_free" and "response_format" not in model["capabilities"]:
+            request["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "zero_agent_result", "strict": True, "schema": _strict_schema(schema),
+            }}
+        context = model.get("context_length")
+        conservative_input = len(_json({"messages": request["messages"],
+                                       "response_format": request["response_format"]}).encode("utf-8")) + INPUT_OVERHEAD_TOKENS
+        if context is not None and conservative_input + output_tokens > context:
+            raise OutputRejected("현재 모델의 문맥 한도를 보수적으로 초과해 호출하지 않았습니다. 자료를 나누어 입력하세요.")
+        return request, checked
 
     async def _call(self, *, client: httpx.AsyncClient, endpoint: str, run_id: str,
-                    route: Route, payload: dict, stage: str) -> tuple[dict, dict]:
+                    route: Route, payload: dict, stage: str, schema: dict | None = None) -> tuple[dict, dict]:
         prompt_bytes = len(_json(payload["messages"]).encode("utf-8"))
         if prompt_bytes > self.settings.llm_max_input_bytes:
             raise OutputRejected("입력과 프롬프트의 합이 크기 제한을 넘었습니다. 자료를 나누어 입력하세요.")
+        payload, price_check = await self._preflight(
+            client, route, payload, schema or AssistanceContent.model_json_schema(),
+        )
         input_bound = prompt_bytes + INPUT_OVERHEAD_TOKENS
-        output_bound = self.settings.llm_max_output_tokens
+        output_bound = payload.get("max_tokens", payload.get("max_completion_tokens"))
         usd_estimate = (Decimal(input_bound) * route.input_price
                         + Decimal(output_bound) * route.output_price) / Decimal(1_000_000)
-        reserved = usd_estimate * self.settings.usd_krw
+        reserved = self._krw(usd_estimate)
+        if reserved is None:
+            raise ProviderFailure("호출 비용의 원화 환산을 확인할 수 없어 호출하지 않았습니다.")
+        free_provider = self.settings.llm_provider in {"openrouter_free", "ollama"}
+        request_limits = ({"daily_request_limit": self.settings.llm_free_daily_limit,
+                           "per_minute_request_limit": self.settings.llm_free_per_minute_limit}
+                          if free_provider else {})
         cost_id = self.store.reserve(run_id, route.model, reserved,
-                                     self.settings.llm_daily_budget_krw, self.settings.llm_run_budget_krw)
+                                     self.settings.llm_daily_budget_krw, self.settings.llm_run_budget_krw,
+                                     **request_limits)
         start = time.monotonic()
         input_tokens = output_tokens = None
         measured_usd = measured_krw = None
         status = "unknown"
         note = "provider_response_unavailable; reservation_retained"
+        provider_cost_reported = False
+
+        def call_details() -> dict:
+            return {
+                "id": cost_id, "model": route.model, "provider": self.settings.llm_provider, "stage": stage,
+                "input_tokens": input_tokens, "output_tokens": output_tokens,
+                "cost_usd": str(measured_usd) if measured_usd is not None else None,
+                "cost_krw": str(measured_krw) if measured_krw is not None else None,
+                "reserved_estimate_krw": str(reserved),
+                "usage_known": input_tokens is not None and output_tokens is not None,
+                "cost_known": measured_krw is not None, "provider_cost_reported": provider_cost_reported,
+                "price_check": price_check,
+            }
+
         try:
-            async with client.stream(
-                "POST", endpoint, json=payload,
-                headers={"Authorization": "Bearer " + self.settings.llm_api_key.get_secret_value(),
-                         "Content-Type": "application/json"},
-                follow_redirects=False, timeout=45,
-            ) as response:
-                if response.status_code < 200 or response.status_code >= 300:
-                    note = f"provider_http_{response.status_code}; reservation_retained"
-                    raise ProviderFailure(f"모델 제공자가 HTTP {response.status_code}로 요청을 거절했습니다.")
+            headers = {"Content-Type": "application/json"}
+            if self.settings.llm_provider != "ollama":
+                headers["Authorization"] = "Bearer " + self.settings.llm_api_key.get_secret_value()
+            request = httpx.Request("POST", endpoint, json=payload, headers=headers, extensions={
+                "timeout": {part: 45 for part in ("connect", "read", "write", "pool")},
+            })
+            response = await client.send(request, stream=True, follow_redirects=False, auth=None)
+            try:
+                http_status = response.status_code
                 parts = bytearray()
                 async for chunk in response.aiter_bytes():
                     parts.extend(chunk)
                     if len(parts) > MAX_RESPONSE_BYTES:
                         raise ProviderFailure("모델 응답이 허용 크기를 초과했습니다.")
+            finally:
+                await response.aclose()
+            successful_http = 200 <= http_status < 300
             try:
-                body = json.loads(parts)
-            except (ValueError, UnicodeError):
+                body = json.loads(parts, parse_float=Decimal)
+            except (ValueError, UnicodeError, RecursionError):
+                if not successful_http:
+                    note = f"provider_http_{http_status}; reservation_retained"
+                    raise ProviderFailure(f"모델 제공자가 HTTP {http_status}로 요청을 거절했습니다.") from None
                 raise ProviderFailure("모델 제공자의 응답을 해석할 수 없습니다.") from None
             if not isinstance(body, dict):
                 raise ProviderFailure("모델 제공자의 응답 형식이 올바르지 않습니다.")
             input_tokens, output_tokens = _usage(body)
-            if input_tokens is not None and output_tokens is not None:
+            usage = body.get("usage")
+            if isinstance(usage, dict) and "cost" in usage:
+                measured_usd = nonnegative_decimal(usage["cost"])
+                if measured_usd is None:
+                    note = "provider_cost_invalid; reservation_retained"
+                    raise ProviderFailure("제공자가 보고한 비용을 해석할 수 없어 결과를 보류했습니다.")
+                provider_cost_reported = True
+                measured_krw = self._krw(measured_usd)
+                note = "provider_reported_cost_usd" + ("; krw_conversion_unavailable" if measured_krw is None else "")
+                status = "provider_cost_received"
+                cost_record = {**call_details(), "run_id": run_id, "source": endpoint,
+                               "cost_basis": "provider_reported_usage.cost; not_an_invoice"}
+                self.store.put("llm_provider_cost", cost_id, cost_record)
+                if free_provider and measured_usd != 0:
+                    note = "unexpected_nonzero_free_provider_cost_usd=" + str(measured_usd)
+                    if measured_krw is None:
+                        note += "; krw_conversion_unavailable"
+                    self.store.put("llm_free_cost_guard", self.settings.llm_provider, {
+                        "provider": self.settings.llm_provider, "cost_id": cost_id,
+                        "model": route.model, "cost_usd": str(measured_usd),
+                        "cost_krw": str(measured_krw) if measured_krw is not None else None,
+                        "reason": "unexpected_nonzero_provider_charge", "status": "blocked",
+                    })
+                    raise ProviderFailure("무료 호출에 0보다 큰 비용이 보고되어 실행을 중지했습니다. "
+                                          "실제 보고 금액을 비용 기록에 보존했으며 유료 모델로 전환하지 않았습니다.",
+                                          call_details())
+            elif input_tokens is not None and output_tokens is not None:
                 measured_usd = (Decimal(input_tokens) * route.input_price
                                 + Decimal(output_tokens) * route.output_price) / Decimal(1_000_000)
-                measured_krw = measured_usd * self.settings.usd_krw
-                note = "provider_usage_times_configured_prices; not_invoice"
+                measured_krw = self._krw(measured_usd)
+                note = ("provider_usage_times_verified_zero_prices; not_invoice" if free_provider
+                        else "provider_usage_times_configured_prices; not_invoice")
                 status = "usage_received"
             else:
                 note = "usage_missing_or_invalid; reservation_retained"
+            if not successful_http:
+                note = f"provider_http_{http_status}; " + note
+                raise ProviderFailure(f"모델 제공자가 HTTP {http_status}로 요청을 거절했습니다. 자동 재시도하지 않았습니다.",
+                                      call_details())
             try:
                 choice = body["choices"][0]
                 if choice.get("finish_reason") != "stop":
@@ -226,11 +376,7 @@ class LlmService:
             except (KeyError, IndexError, TypeError, ValueError, AttributeError):
                 raise OutputRejected("모델이 필요한 JSON 형식의 결과를 반환하지 않았습니다.") from None
             status = "content_received"
-            return result, {
-                "model": route.model, "stage": stage, "input_tokens": input_tokens,
-                "output_tokens": output_tokens, "cost_krw": str(measured_krw) if measured_krw is not None else None,
-                "reserved_estimate_krw": str(reserved), "usage_known": measured_krw is not None,
-            }
+            return result, call_details()
         except httpx.HTTPError:
             raise ProviderFailure("모델 연결에 실패했거나 응답 시간이 초과되었습니다. 자동 재시도하지 않았습니다.") from None
         finally:
@@ -243,30 +389,41 @@ class LlmService:
                      mode: Literal["checklist", "draft"] = "checklist") -> dict:
         result = {"status": "not_configured", "model": None, "cache_hit": False, "content": None,
                   "review": None, "calls": [], "message": "", "facts_modified": False,
-                  "external_action_performed": False,
+                  "external_action_performed": False, "model_call_attempted": False,
                   "verification": "generated_assistance_requires_user_review",
-                  "cost_basis": "provider usage × configured prices; not an invoice"}
+                  "provider": self.settings.llm_provider,
+                  "cost_basis": "provider-reported cost when present; otherwise usage × verified/configured prices; not an invoice"}
         if mode not in {"checklist", "draft"}:
             return {**result, "status": "error", "message": "지원하지 않는 작업입니다."}
         route = self._route("cheap" if mode == "checklist" else "strong")
         endpoint = self._endpoint()
-        if not self.settings.llm_api_key.get_secret_value() or route is None or endpoint is None:
-            return {**result, "message": "LLM API 키, HTTPS 주소, 해당 모델의 입출력 단가와 USD_KRW를 설정하세요."}
+        configuration_message = self._configuration_message(route, endpoint)
+        if configuration_message:
+            return {**result, "message": configuration_message}
         result["model"] = route.model
         data, source_map = _sources(opportunity)
         system = GENERATION_PROMPT + "\nSCHEMA:\n" + _json(AssistanceContent.model_json_schema())
         payload = self._request(route, system, {"mode": mode, "DATA": data})
         cache_key = hashlib.sha256(_json({
-            "version": PROMPT_VERSION, "endpoint": endpoint, "payload": payload,
+            "version": PROMPT_VERSION, "provider": self.settings.llm_provider, "endpoint": endpoint, "payload": payload,
             "review_prompt": REVIEW_PROMPT, "review_schema": ReviewContent.model_json_schema(),
             "mode": mode, "input_price": str(route.input_price), "output_price": str(route.output_price),
             "usd_krw": str(self.settings.usd_krw),
         }).encode()).hexdigest()
         cached = self.store.cache_get(cache_key)
         if cached:
-            return {**cached, "cache_hit": True, "calls": [], "message": "검증된 동일 입력의 캐시를 사용했습니다. 추가 모델 호출은 없습니다."}
+            return {**cached, "cache_hit": True, "calls": [], "model_call_attempted": False,
+                    "message": "검증된 동일 입력의 캐시를 사용했습니다. 추가 모델 호출은 없습니다."}
         run_id = uuid4().hex
         result["run_id"] = run_id
+
+        def finish(**updates) -> dict:
+            result.update(updates)
+            # A reservation precedes POST. Failure/output rejection can omit a call receipt,
+            # so only the authoritative per-run ledger can prove an attempt was not made.
+            result["model_call_attempted"] = self.store.has_model_attempt(run_id)
+            return result
+
         own_client = self.client is None
         client = self.client or httpx.AsyncClient(follow_redirects=False, trust_env=False)
         try:
@@ -286,26 +443,73 @@ class LlmService:
                     "DATA": data, "CANDIDATE": content.model_dump(mode="json"),
                 })
                 reviewed, review_call = await self._call(client=client, endpoint=endpoint, run_id=run_id,
-                                                         route=route, payload=review_payload, stage="independent_review")
+                                                         route=route, payload=review_payload, stage="independent_review",
+                                                         schema=ReviewContent.model_json_schema())
                 result["calls"].append(review_call)
                 review = ReviewContent.model_validate(reviewed)
                 _check_quotes(review.source_quotes, source_map)
                 result["review"] = review.model_dump(mode="json")
                 if review.verdict != "pass" or review.unsupported_claims:
-                    return {**result, "status": "needs_review", "message": "독립 검토에서 수정 또는 보류가 필요하다고 판단했습니다."}
+                    return finish(status="needs_review", message="독립 검토에서 수정 또는 보류가 필요하다고 판단했습니다.")
             if any(not item["usage_known"] for item in result["calls"]):
-                return {**result, "status": "needs_review", "message": "결과를 생성했지만 사용량을 받지 못했습니다. 비용 예약을 유지하고 캐시는 저장하지 않았습니다."}
-            result.update(status="completed", message="작업 자료를 준비하고 형식·인용을 검사했습니다. 사용자 검토 후 활용하세요.")
+                return finish(status="needs_review", message="결과를 생성했지만 사용량을 받지 못했습니다. 비용 예약을 유지하고 캐시는 저장하지 않았습니다.")
+            finish(status="completed", message="작업 자료를 준비하고 형식·인용을 검사했습니다. 사용자 검토 후 활용하세요.")
             self.store.cache_put(cache_key, result, self.settings.llm_cache_ttl_seconds)
             return result
         except BudgetExceeded as exc:
-            return {**result, "status": "needs_review" if result["content"] else "budget_exceeded", "message": str(exc)}
+            return finish(status="needs_review" if result["content"] else "budget_exceeded", message=str(exc))
         except OutputRejected as exc:
-            return {**result, "status": "needs_review", "message": str(exc)}
+            return finish(status="needs_review", message=str(exc))
         except ValidationError:
-            return {**result, "status": "needs_review", "message": "모델 결과가 출력 규격을 만족하지 않아 보류했습니다."}
+            return finish(status="needs_review", message="모델 결과가 출력 규격을 만족하지 않아 보류했습니다.")
         except ProviderFailure as exc:
-            return {**result, "status": "needs_review" if result["content"] else "error", "message": str(exc)}
+            if exc.call is not None:
+                result["calls"].append(exc.call)
+            return finish(status="needs_review" if result["content"] else "error", message=str(exc))
+        finally:
+            if own_client:
+                await client.aclose()
+
+    async def probe(self) -> dict:
+        """Perform one bounded JSON inference, without user documents or fabricated opportunities."""
+        result = {"status": "not_configured", "verified": False, "model": None,
+                  "provider": self.settings.llm_provider, "calls": [], "message": ""}
+        route = self._route("cheap")
+        endpoint = self._endpoint()
+        configuration_message = self._configuration_message(route, endpoint)
+        if configuration_message:
+            return {**result, "message": configuration_message}
+        result["model"] = route.model
+        run_id = uuid4().hex
+        result["run_id"] = run_id
+        schema = {"type": "object", "properties": {"ok": {"type": "boolean"}},
+                  "required": ["ok"], "additionalProperties": False}
+        # Reasoning shares the output-token ceiling. A tiny ceiling can reject a working model
+        # before it reaches the small visible JSON answer; this is a cap, not tokens pre-spent.
+        token_limit = (32 if self.settings.llm_provider == "custom"
+                       else min(1600, self.settings.llm_max_output_tokens))
+        payload = self._request(route, 'This is a connection test. Return only the JSON object {"ok":true}.',
+                                {"purpose": "connection_test", "contains_user_data": False}, token_limit=token_limit)
+        own_client = self.client is None
+        client = self.client or httpx.AsyncClient(follow_redirects=False, trust_env=False)
+        try:
+            raw, call = await self._call(client=client, endpoint=endpoint, run_id=run_id, route=route,
+                                         payload=payload, stage="connection_probe", schema=schema)
+            result["calls"].append(call)
+            if set(raw) != {"ok"} or raw["ok"] is not True:
+                return {**result, "status": "error", "message": "모델이 연결 검사에 필요한 JSON을 반환하지 않았습니다."}
+            if not call["usage_known"] or not call["cost_known"]:
+                return {**result, "status": "error", "message": "모델은 응답했지만 사용량 또는 비용을 확인하지 못했습니다."}
+            return {**result, "status": "completed", "verified": True,
+                    "message": "개인자료 없이 실제 JSON 응답과 사용량을 확인했습니다."}
+        except BudgetExceeded as exc:
+            return {**result, "status": "budget_exceeded", "message": str(exc)}
+        except OutputRejected as exc:
+            return {**result, "status": "error", "message": str(exc)}
+        except ProviderFailure as exc:
+            if exc.call is not None:
+                result["calls"].append(exc.call)
+            return {**result, "status": "error", "message": str(exc)}
         finally:
             if own_client:
                 await client.aclose()

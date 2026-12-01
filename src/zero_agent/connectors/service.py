@@ -85,7 +85,7 @@ async def get_json(
 
     if client is not None:
         return await request(client)
-    async with httpx.AsyncClient(follow_redirects=False) as owned:
+    async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as owned:
         return await request(owned)
 
 

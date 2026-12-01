@@ -7,22 +7,27 @@ MCP 서버는 별도 경제활동 서비스를 만들지 않는다. 웹앱과 �
 | 도구 | 입력 | 실제 수행 내용 |
 |---|---|---|
 | `configuration_status` | 없음 | 연결 여부·예산·지원 범위 표시. 키·토큰 제외 |
+| `prepare_workspace` | 선택 `provider_preference` | 무료 모델·인증·기록 자동 준비. 본인 계정 동의는 웹에서 진행 |
+| `run_goal` | `GoalRequest` | 탐색·공통 계획·문서 준비·무료 모델 초안 실행 |
+| `resume_goal` | `goal_id` | 완료한 단계 보존 후 남은 준비 실행 |
+| `list_goals` | 없음 | 실행 단계·결과물·다음 사용자 행동 조회 |
+| `get_artifact` | `artifact_id` | 저장된 실제 결과물 반환 |
 | `list_opportunities` | 없음 | 저장된 기회와 출처 최대 500건 조회 |
-| `discover` | `sources`, `keyword`, `page`, `per_page` | 정부 혜택·허용 저장소의 GitHub 공고를 읽고 저장 |
+| `discover` | `sources`, `keyword`, `page`, `per_page` | 정부 혜택·공개 GitHub 과업을 읽고 저장 |
 | `plan` | `request`: `RunRequest` | 공통 LangGraph 계획 실행과 결과 저장 |
 | `checklist` | `opportunity_id` | 원문 근거가 포함된 준비용 Markdown 반환 |
 | `deadline` | `opportunity_id` | 확인된 마감을 ICS 문자열로 반환 |
 | `coupon_calculate` | `request`: `CouponCalculationRequest` | 명시된 정책·적용 확인에 따른 금액 계산 |
 
-`discover`는 외부 데이터를 읽고 로컬 저장소에 쓴다. 신청이나 유급 과업 납품은 하지 않는다. 검색어는 API에서 받은 해당 페이지 안에 적용되며, 전체 지원사업 또는 전체 GitHub 보상 시장을 검색했다는 의미가 아니다. 키·저장소 설정이 없으면 `not_configured`와 빈 결과를 반환한다.
+`discover`는 외부 데이터를 읽고 로컬 저장소에 쓴다. 신청이나 유급 과업 납품은 하지 않는다. 검색어는 API에서 받은 해당 페이지 안에 적용되며, 전체 지원사업 또는 전체 GitHub 보상 시장을 검색했다는 의미가 아니다. 정부24 키가 없으면 해당 연결만 `not_configured`다. GitHub는 저장소 목록 없이 공개 탐색을 수행하며 오류·빈 응답을 구별한다.
 
 `plan`은 저장된 데이터가 없으면 명시적인 오류를 반환한다. 미확인 조건은 검토 상태로 남기며 가짜 금액이나 테스트 공고로 대체하지 않는다. 체크리스트나 ICS를 만들었다는 사실은 신청·환불·외부 캘린더 등록이 완료되었다는 뜻이 아니다.
 
-유료 모델 문서 보조는 현재 웹앱/API에서 호출한다. MCP 서버의 계획 도구는 유료 LLM을 호출하지 않는다. 자동 제출, 외부 메시지 발송, 자동 환불, 코인 거래 도구는 제공하지 않는다.
+MCP의 목표 실행은 동일한 무료 전용 실행 서비스와 원장을 사용한다. `plan` 단독 도구는 LLM을 호출하지 않는다. 자동 제출, 외부 메시지 발송, 자동 환불, 코인 거래 도구는 제공하지 않는다.
 
 ## 1. 로컬 stdio
 
-저장소 루트에서 환경을 설치하고 `.env`를 준비한 뒤 실행한다.
+저장소 루트에서 의존성을 설치한 뒤 실행한다. 기본 경로는 `.env`가 필요하지 않다.
 
 ```bash
 uv sync --extra dev
@@ -49,11 +54,11 @@ stdio 클라이언트 설정 예시의 경로를 실제 체크아웃 경로로 �
 }
 ```
 
-위 명령은 해당 저장소를 작업 디렉터리로 사용하므로 `.env`와 `DATA_DIR`가 웹앱과 같은 기준으로 해석된다. 환경변수에 키를 저장하고 Git에 올리지 않는다. stdio 연결 자체는 사용자 계정에서 시작한 로컬 프로세스이며 별도 HTTP 포트를 열지 않는다.
+위 명령은 해당 저장소를 작업 디렉터리로 사용하므로 `.env`와 `DATA_DIR`가 웹앱과 같은 기준으로 해석된다. 웹에서 연결한 비공개 자동 설정도 공유한다. 키를 Git에 올리지 않는다. stdio 연결 자체는 사용자 계정에서 시작한 로컬 프로세스이며 별도 HTTP 포트를 열지 않는다.
 
 ## 2. Streamable HTTP
 
-HTTP는 로컬 접속이라도 `API_AUTH_TOKEN`이 필수다. 서버는 모든 요청에서 `Authorization: Bearer …`를 검사한 뒤 MCP 메시지를 처리한다. 토큰 값은 응답에 포함하지 않는다.
+HTTP는 로컬 접속이라도 워크스페이스 Bearer 토큰이 필요하다. CLI가 토큰을 자동 생성하며 관리자 터미널의 `uv run zero-agent access-token`으로 클라이언트 연결에 사용할 값을 확인할 수 있다. 서버는 모든 요청에서 `Authorization: Bearer …`를 검사한 뒤 MCP 메시지를 처리한다. 토큰 값은 응답에 포함하지 않는다.
 
 ```bash
 uv run zero-mcp --transport streamable-http --host 127.0.0.1 --port 8001
@@ -71,7 +76,7 @@ uv run zero-mcp --transport streamable-http --host 127.0.0.1 --port 8001 --publi
 
 `agent.example.com`은 설명용 주소다. 실제 소유한 프록시 호스트로 바꿔야 한다. `--public-host`는 DNS·인증서·터널을 생성하지 않는다. HTTPS 프록시는 원래 Host와 Authorization을 보존해야 한다. 허용 목록을 `*`로 열거나 인증을 끄는 옵션은 제공하지 않는다. 다른 포트가 필요한 공개 호스트는 `agent.example.com:8443`처럼 정확히 입력한다.
 
-이 구현의 인증은 운영자가 지정한 정적 Bearer 토큰이다. OAuth 서버, 사용자별 권한 분리, 토큰 발급·폐기 서비스가 구현되어 있다는 의미가 아니다. 그런 기능이 필요한 공개 서비스는 별도의 인증 계층을 설계해야 한다.
+MCP 인증은 워크스페이스의 정적 Bearer 토큰이다. 무료 모델을 연결하는 OpenRouter PKCE와 별개이며, 다중 사용자 MCP OAuth 서버나 계정별 권한 분리·토큰 폐기 서비스가 구현되어 있다는 의미가 아니다. 그런 기능이 필요한 공개 서비스는 별도의 인증 계층을 설계해야 한다.
 
 ## 3. 호출 형식
 

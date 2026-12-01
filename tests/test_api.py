@@ -5,6 +5,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+import httpx
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -30,6 +31,7 @@ def app(settings):
 @pytest.fixture
 def client(app):
     with TestClient(app) as client:
+        assert client.post("/api/session/local", headers={"X-Zero-Local": "1"}).status_code == 200
         yield client
 
 
@@ -46,12 +48,15 @@ def add(client, **changes):
     return response.json()
 
 
-def test_default_app_starts_empty_and_unconfigured_sources_dont_invent_data(client):
+def test_default_app_starts_empty_and_public_search_never_invents_data(client, app):
+    app.state.github._client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"items": [], "total_count": 0})))
     assert client.get("/health").json()["status"] == "ok"
     assert client.get("/api/opportunities").json() == []
     result = client.post("/api/discover", json={}).json()
     assert {item["source"] for item in result["results"]} == {"gov24", "github"}
-    assert all(item["status"] == "not_configured" and item["opportunities"] == [] for item in result["results"])
+    assert {item["source"]: item["status"] for item in result["results"]} == {"gov24": "not_configured", "github": "ok"}
+    assert all(item["opportunities"] == [] for item in result["results"])
     assert client.get("/api/opportunities").json() == []
     assert client.get("/api/outcomes").json() == []
     assert client.post("/api/runs", json={}).status_code == 400
@@ -100,8 +105,8 @@ def test_authentication_requires_bearer_scheme(settings):
 
 def test_remote_clients_require_configured_authentication(app):
     with TestClient(app, client=("198.51.100.8", 50000)) as remote:
-        assert remote.get("/api/status").status_code == 403
-        assert remote.get("/api/opportunities").status_code == 403
+        assert remote.get("/api/status").status_code == 401
+        assert remote.get("/api/opportunities").status_code == 401
         assert remote.get("/health").status_code == 200
 
 
@@ -215,7 +220,7 @@ def assessment(**changes):
 def test_local_network_client_cannot_use_untrusted_host_for_dns_rebinding(app):
     with TestClient(app, base_url="http://unrelated.example", client=("127.0.0.1", 50000)) as local:
         response = local.get("/api/status", headers={"Origin": "http://unrelated.example"})
-        assert response.status_code == 403
+        assert response.status_code == 401
 
 
 def test_human_assessment_reaches_conditional_ready_without_promoting_source_or_recording_money(client):

@@ -6,12 +6,12 @@
 
 | 검증 | 실제 결과 | 범위 |
 |---|---|---|
-| `pytest -q` | **183 passed** | 공통 엔진·금액·상품권·수집기·OCR·LLM·API·DB·MCP |
+| `pytest -q` | **307 passed** | 공통 엔진·금액·수집·무료 모델·PKCE·목표 실행·재개·API·DB·MCP |
 | `ruff check .` | All checks passed | Python 정적 검사 |
 | `node --check src/zero_agent/web/app.js` | 종료 코드 0 | 웹 JavaScript 문법 |
 | `.env.example`로 Settings 로드 | 성공 | 빈 API 값이 미설정으로 처리됨 |
 | `zero-agent doctor` | 성공 | 비밀값 없이 설정 유무 반환 |
-| 앱 프로세스 시작·`/health` | HTTP 응답 확인 | 키 없는 로컬 초기 실행 |
+| v0.2 앱 프로세스 시작·HTTP | 실제 subprocess 실행 성공 | `.env` 없이 0600 인증 파일 생성, 무인증 401 → 자동 로컬 세션 200, 빈 목표 목록·화면 HTML 확인 |
 | MCP stdio | SDK initialize/list/call 성공 | 테스트가 실제 subprocess를 시작 |
 | MCP HTTP | 초기화·도구 호출·인증 테스트 통과 | Bearer·Host·Origin·DNS rebinding 경계 |
 
@@ -24,13 +24,13 @@
 | 항목 | 상태·이유 |
 |---|---|
 | 실제 정부24 계정 | API 키 미입력. 정상·빈 결과·인증 실패는 모의 응답으로 검증 |
-| 실제 bounty 공급 | 대상 저장소 미설정. 실제 보상이나 AI 허용 조건을 주장하지 않음 |
-| 실제 LLM 품질·비용 절감률 | 제공자 키·모델·현재 단가 미설정. 과금된 실험 없음 |
+| 실제 bounty 공급 | GitHub 연결 도구의 실제 검색 응답 3건으로 어댑터·계획·문서 생성 재생 검증. 앱의 직접 외부 HTTP 호출은 실행 환경 네트워크 제한으로 미완료 |
+| 실제 LLM 품질·비용 절감률 | 공식 무료 모델 목록·가격·명세 확인. 실제 이용자 계정의 OAuth 동의와 추론 품질 검증은 미완료. 과금 실험 없음 |
 | 실제 Langfuse 전송 | 계정 키 미설정 |
 | 실제 이용자 OCR 정확도 | 동의받은 실이미지 데이터 미확보 |
 | 브라우저 시각·클릭 검수 | 실행 환경의 Chromium 바이너리 부재 및 브라우저 다운로드 불가로 완료하지 못함. 웹 문법·REST 검증만 완료 |
 | Docker build/run | Docker 실행기 부재. 구성 파일만 작성 |
-| GitHub Actions | 2026-12-01 실제 원격 CI 성공. 구현 커밋 `576d2d2`, [실행 기록](https://github.com/tokengeoji/ZERO-Agent/actions/runs/46635406368) |
+| GitHub Actions | 최신 커밋은 [Actions 기록](https://github.com/tokengeoji/ZERO-Agent/actions)에서 확인. 이전 v0.1 구현 커밋 `576d2d2`의 [실제 성공 기록](https://github.com/tokengeoji/ZERO-Agent/actions/runs/46635406368)도 보존 |
 | 대회 빌더 배포 | 12월 4일 예정 기술 공개 이후 검증 필요 |
 | 실제 환불·외부 제출·지급 | 이 초기 구현의 지원 기능이 아님 |
 
@@ -53,9 +53,9 @@ uv run python scripts/evaluate.py data/evaluation.jsonl \
 
 기준 시각을 고정하면 마감 판단을 반복 비교할 수 있다. 실제 획득한 자료 수, 정답 일치 수·비율과 측정 시간을 보고한다. 이 스크립트는 외부 지급 여부나 LLM 문장 품질을 평가하지 않는다. 선언값만으로 자료 진위를 독립 검증한 것은 아니므로 평가 책임자는 출처와 동의를 확인해야 한다.
 
-## 키 입력 후 최소 수동 검증
+## 자동 연결 후 실제 품질 검증
 
-1. `doctor`로 설정 유무를 확인하고 웹 접속 인증을 검증한다.
+1. 웹의 **오늘 할 일 실행** 또는 **무료 AI 연결**로 자동 설정·실제 연결 시험을 진행한다. `doctor`는 비밀값 없이 연결 상태를 확인한다.
 2. 실제 API에서 받은 원문 URL·자료를 직접 대조한다. 공급이 없으면 0건 그대로 기록한다.
 3. 원문 대조 기능으로 금액·자격·허용 여부를 기록한다. 모르는 확률은 비워둔다.
 4. 계획을 실행하여 조건이 부족한 항목이 `review`에 남는지 확인한다.
@@ -65,3 +65,39 @@ uv run python scripts/evaluate.py data/evaluation.jsonl \
 8. 빌더에서 같은 입력과 결과를 확인한 후 제출용 버전을 고정한다.
 
 가상의 월수익·정확도·시간 절감률은 기획서에 넣지 않는다. 성과가 없는 항목은 미측정으로 남긴다.
+
+## v0.2 실제 공개 데이터 재생 검증
+
+2026-12-01, GitHub 연결 도구로 Search API의 `is:issue is:open label:bounty is:public` 검색 결과 3건을 실제 조회했다. 실행 컨테이너의 직접 외부 HTTP 연결이 제한되어, 받은 JSON을 수정하지 않고 연결기의 주입 가능한 HTTP transport에 제공했다. 이는 **실제 데이터의 어댑터·엔진·문서 생성 검증**이며 직접 네트워크 연동 성공이나 추론 성공을 뜻하지 않는다.
+
+원문:
+
+- https://github.com/relayhop/sn-monetization-runtime/issues/1452
+- https://github.com/fitzss/valun-open/issues/9
+- https://github.com/fitzss/valun-open/issues/8
+
+실제 실행 결과:
+
+| 항목 | 결과 |
+|---|---|
+| 수집·정규화 | 3건 |
+| 공통 계획 | 3건 모두 `review`, 미확인 예상 순가치 `null` 유지 |
+| 저장한 결과물 | 원문 URL이 포함된 체크리스트 3개 |
+| 모델 호출 | 0회 — 이 검증에서는 AI를 선택하지 않음 |
+| 외부 제출 | 0건 |
+| 수령·절감 성과 | 기록 없음 |
+
+첫 검색 페이지를 사용했으며 발주자의 지급 능력·AI 허용·공고의 사업성은 검증하지 않았다. 가짜 사용자나 합성 보상액을 이 결과에 사용하지 않았다. 원본 응답과 실행 DB는 공개 저장소에 올리지 않는다.
+
+## v0.2 추가 회귀 경계
+
+- PKCE S256·state·브라우저 결합·만료·일회용 교환·리디렉션 차단.
+- 자동 비밀 파일 0600·원자 저장·재시작 보존·허용 설정 항목.
+- 실제 추론 응답·사용량이 확인되어야 연결 완료.
+- 무료 가격·응답 기능 변경, 누락 가격의 미확인 보존, 0원 요청 상한.
+- 무료 호출 0원이어도 요청 횟수 원자 제한. 실패한 요청도 횟수 유지.
+- 예상치 못한 제공자 과금의 USD 원장과 후속 호출 차단.
+- 로컬 세션의 Host·Origin·요청 헤더·원격 차단, 잘못된 인증키를 422 응답에 노출하지 않음.
+- 목표 실행의 실제 결과물·중복 방지·연결 후 재개·불확실한 추론 재전송 방지.
+
+마지막 전체 실행: `uv run --offline --frozen --extra dev --extra observability pytest -q` → **307 passed in 5.92s**. `ruff check .`, 프런트엔드 `node --check`, `git diff --check`, 오프라인 lock 검증 통과. 목표 재개 때 유료 설정으로 바뀐 경우의 요청 0회와, 요청 전 한도 차단 후 정상 재개 1회는 별도의 독립 재현에서도 확인했다.

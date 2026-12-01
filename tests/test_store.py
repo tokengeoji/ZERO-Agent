@@ -126,3 +126,40 @@ def test_zero_ttl_disables_cache_and_expired_values_are_not_returned(store):
     with store.connect() as connection:
         connection.execute("UPDATE cache SET expires_at=? WHERE key=?", ((utcnow() - timedelta(seconds=1)).isoformat(), "active"))
     assert store.cache_get("active") is None
+
+
+def test_zero_price_attempts_are_atomically_limited_even_with_zero_budget(store):
+    barrier = Barrier(3)
+    def reserve_free(index):
+        barrier.wait()
+        try:
+            return store.reserve(f"free-{index}", "test-free", Decimal(0), Decimal(0), Decimal(0),
+                                 daily_request_limit=2, per_minute_request_limit=2)
+        except BudgetExceeded:
+            return "limited"
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(reserve_free, range(3)))
+    assert results.count("limited") == 1
+    assert store.cost_summary()["call_count"] == 2
+    assert store.cost_summary()["daily_committed_krw"] == "0"
+
+
+def test_failed_free_attempt_still_consumes_request_quota(store):
+    key = store.reserve("free-failed", "test-free", Decimal(0), Decimal(0), Decimal(0), daily_request_limit=1)
+    store.settle(key, None, None, None, "TEST ONLY failed request")
+    with pytest.raises(BudgetExceeded, match="일일 호출"):
+        store.reserve("free-again", "test-free", Decimal(0), Decimal(0), Decimal(0), daily_request_limit=1)
+    assert store.cost_summary()["call_count"] == 1
+
+
+def test_free_quota_resets_at_utc_day_and_minute_window_ages_out(store, monkeypatch):
+    from datetime import datetime, timezone
+    clock = datetime(2026, 12, 1, 23, 59, 50, tzinfo=timezone.utc)
+    monkeypatch.setattr("zero_agent.store.utcnow", lambda: clock)
+    store.reserve("first", "test-free", Decimal(0), Decimal(0), Decimal(0), 1, 1)
+    clock += timedelta(seconds=20)
+    with pytest.raises(BudgetExceeded, match="분당 호출"):
+        store.reserve("next-day-too-soon", "test-free", Decimal(0), Decimal(0), Decimal(0), 1, 1)
+    clock += timedelta(seconds=41)
+    store.reserve("next-day", "test-free", Decimal(0), Decimal(0), Decimal(0), 1, 1)
+    assert store.cost_summary()["call_count"] == 2

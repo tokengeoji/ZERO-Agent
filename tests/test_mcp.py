@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+import httpx
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.server.fastmcp.exceptions import ToolError
@@ -97,12 +98,17 @@ async def test_configuration_status_never_returns_api_secrets(tmp_path):
     assert response["builder_integration_verified"] is False
 
 
-async def test_discover_without_keys_returns_empty_not_configured(tmp_path):
+async def test_discover_without_keys_uses_public_github_and_gov24_stays_optional(tmp_path, monkeypatch):
+    from zero_agent.connectors.github import GithubBountyConnector
+    client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"items": [], "total_count": 0})))
+    monkeypatch.setattr("zero_agent.mcp_server.GithubBountyConnector", lambda *args: GithubBountyConnector(client=client))
     server = create_mcp(settings_for(tmp_path))
     result = unpack(await server.call_tool("discover", {"sources": ["gov24", "github"]}))
     assert len(result["results"]) == 2
-    assert all(item["status"] == "not_configured" for item in result["results"])
+    assert {item["source"]: item["status"] for item in result["results"]} == {"gov24": "not_configured", "github": "ok"}
     assert all(item["opportunities"] == [] for item in result["results"])
+    await client.aclose()
 
 
 async def test_invalid_discovery_arguments_fail_before_network(tmp_path):
@@ -226,7 +232,8 @@ async def test_real_stdio_sdk_client_initializes_lists_and_calls(tmp_path):
             assert initialized.serverInfo.name == "ZERO Agent"
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
-            assert {"discover", "plan", "checklist", "deadline", "coupon_calculate"} <= names
+            assert {"discover", "plan", "checklist", "deadline", "coupon_calculate",
+                    "prepare_workspace", "run_goal", "resume_goal", "list_goals", "get_artifact"} <= names
             response = await session.call_tool("list_opportunities", arguments={})
             assert not response.isError
             data = json.loads(response.content[0].text)

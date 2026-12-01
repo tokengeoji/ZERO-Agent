@@ -55,7 +55,7 @@ class Telemetry:
                 metadata={
                     "run_id": run_id, "stage": stage, "status": status,
                     "latency_ms": latency_ms, "content_collection": False,
-                    "cost_basis": "usage_times_configured_prices_not_invoice",
+                    "cost_basis": "provider_reported_or_usage_times_verified_or_configured_prices_not_invoice",
                 },
             )
             observation.end()

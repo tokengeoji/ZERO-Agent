@@ -28,7 +28,10 @@ from zero_agent.config import Settings
 from zero_agent.connectors import GithubBountyConnector, Gov24Connector
 from zero_agent.coupons import CouponCalculationRequest, calculate_coupon
 from zero_agent.engine import Planner
+from zero_agent.goals import GoalRequest, GoalService
+from zero_agent.managed import ensure_local_auth, load_managed_settings
 from zero_agent.models import Opportunity, RunRequest, StrictModel, utcnow
+from zero_agent.setup import SetupManager
 from zero_agent.store import Store
 
 
@@ -66,7 +69,7 @@ def _transport_security(port: int = 8001, public_host: str | None = None) -> Tra
 
 
 def create_mcp(settings: Settings | None = None, store: Store | None = None) -> FastMCP:
-    settings = settings or Settings()
+    settings = load_managed_settings(settings or Settings())
     store = store or Store(settings.data_dir / "zero.sqlite3")
     connectors = {
         "gov24": Gov24Connector(settings.gov24_api_key.get_secret_value()),
@@ -86,6 +89,8 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
         transport_security=_transport_security(),
     )
     read_local = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
+    setup = SetupManager(settings, store)
+    work_lock = asyncio.Lock()
 
     def lookup(opportunity_id: str) -> Opportunity:
         if not opportunity_id or len(opportunity_id) > 200:
@@ -98,7 +103,41 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
     @server.tool(annotations=read_local)
     def configuration_status() -> dict:
         """설정 여부·비용 한도·지원 범위를 반환합니다. API 키와 토큰은 반환하지 않습니다."""
-        return settings.public_status()
+        return load_managed_settings(settings).public_status()
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+    async def prepare_workspace(provider_preference: Literal["auto", "openrouter_free", "ollama"] = "auto") -> dict:
+        """무료 모델·접속 인증·기록을 자동 준비합니다. 계정 동의가 필요하면 로컬 웹의 무료 AI 연결을 안내하세요."""
+        async with work_lock:
+            return await setup.prepare(provider_preference)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+    async def run_goal(request: GoalRequest) -> dict:
+        """실제 공개 과업 탐색부터 체크리스트·무료 AI 초안 준비까지 실행하고 결과를 저장합니다."""
+        async with work_lock:
+            return await GoalService(load_managed_settings(settings), store, setup=setup).run(request)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+    async def resume_goal(goal_id: str) -> dict:
+        """연결 또는 조회 대기 중인 작업을 이어갑니다. 완료한 문서나 불확실한 모델 호출을 중복 실행하지 않습니다."""
+        async with work_lock:
+            service = GoalService(load_managed_settings(settings), store, setup=setup)
+            if service.get(goal_id) is None:
+                raise ValueError("실행 기록을 찾을 수 없습니다.")
+            return await service.resume(goal_id)
+
+    @server.tool(annotations=read_local)
+    def list_goals() -> dict:
+        """저장한 실행 단계, 준비 결과물, 다음에 필요한 사용자 행동을 조회합니다."""
+        return {"goals": GoalService(load_managed_settings(settings), store, setup=setup).list()}
+
+    @server.tool(annotations=read_local)
+    def get_artifact(artifact_id: str) -> dict:
+        """실제로 준비하여 저장한 체크리스트·일정·AI 문서를 반환합니다."""
+        result = store.get("artifact", artifact_id)
+        if result is None:
+            raise ValueError("준비 결과물을 찾을 수 없습니다.")
+        return result
 
     @server.tool(annotations=read_local)
     def list_opportunities() -> dict:
@@ -235,7 +274,7 @@ def create_http_app(
     port: int = 8001,
     public_host: str | None = None,
 ) -> ASGIApp:
-    settings = settings or Settings()
+    settings = load_managed_settings(settings or Settings())
     token = settings.api_auth_token.get_secret_value()
     if not token or not token.strip():
         raise ValueError("MCP HTTP에는 API_AUTH_TOKEN이 반드시 필요합니다.")
@@ -253,7 +292,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8001)
     parser.add_argument("--public-host", help="HTTPS 프록시의 정확한 DNS 호스트[:포트]")
     args = parser.parse_args()
-    settings = Settings()
+    settings = ensure_local_auth(load_managed_settings(Settings()))
     if args.transport == "stdio":
         create_mcp(settings).run(transport="stdio")
     else:

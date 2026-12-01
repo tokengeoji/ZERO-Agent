@@ -4,16 +4,17 @@ import asyncio
 import hmac
 import json
 import re
+import secrets
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import Field
+from pydantic import Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__
@@ -25,7 +26,11 @@ from .connectors.ocr import extract_redacted_text, redact_sensitive_text
 from .coupons import CouponCalculationRequest, calculate_coupon
 from .engine import Planner
 from .llm import LlmService
+from .managed import ensure_local_auth, load_managed_settings
 from .models import Evidence, Opportunity, OutcomeRequest, RunRequest, StrictModel, utcnow
+from .goals import GoalRequest, GoalService
+from .sessions import OAUTH_COOKIE, SESSION_COOKIE, SESSION_SECONDS, check_origin, is_local_request, make_session, valid_session
+from .setup import SetupManager
 from .store import Store
 
 
@@ -38,6 +43,14 @@ class DiscoveryRequest(StrictModel):
 
 class AssistRequest(StrictModel):
     mode: Literal["checklist", "draft"] = "checklist"
+
+
+class SetupRequest(StrictModel):
+    provider_preference: Literal["auto", "openrouter_free", "ollama"] = "auto"
+
+
+class Gov24ConnectionRequest(StrictModel):
+    key: SecretStr = Field(min_length=8, max_length=512)
 
 
 class AssessmentRequest(StrictModel):
@@ -58,37 +71,52 @@ class AssessmentRequest(StrictModel):
 
 
 def create_app(settings: Settings | None = None, store: Store | None = None) -> FastAPI:
-    settings = settings or Settings()
+    settings = ensure_local_auth(load_managed_settings(settings or Settings()))
     store = store or Store(settings.data_dir / "zero.sqlite3")
     app = FastAPI(title="ZERO Agent", version=__version__, description="근거 기반 경제활동 준비 Agent")
     app.state.settings, app.state.store = settings, store
     app.state.llm = LlmService(settings, store)
     app.state.gov24 = Gov24Connector(settings.gov24_api_key.get_secret_value())
     app.state.github = GithubBountyConnector(settings.github_token.get_secret_value(), settings.bounty_repos)
+    app.state.setup = SetupManager(settings, store)
+    app.state.work_lock = asyncio.Lock()
+
+    def refresh_runtime():
+        nonlocal settings
+        settings = app.state.setup.settings
+        app.state.settings = settings
+        if isinstance(app.state.llm, LlmService):
+            app.state.llm = LlmService(settings, store, client=app.state.llm.client)
+        if isinstance(app.state.gov24, Gov24Connector):
+            app.state.gov24 = Gov24Connector(settings.gov24_api_key.get_secret_value(), client=app.state.gov24._client)
+        if isinstance(app.state.github, GithubBountyConnector):
+            app.state.github = GithubBountyConnector(settings.github_token.get_secret_value(), settings.bounty_repos,
+                                                     client=app.state.github._client)
+
+    def goal_service():
+        return GoalService(settings, store, setup=app.state.setup, github=app.state.github,
+                           gov24=app.state.gov24, llm=app.state.llm)
 
     async def authorize(request: Request, authorization: str | None = Header(default=None)):
-        origin = request.headers.get("origin")
-        if origin and (urlparse(origin).scheme, urlparse(origin).netloc) != (request.url.scheme, request.headers.get("host", "")):
-            raise HTTPException(403, "다른 웹사이트에서 보낸 요청은 허용하지 않습니다.")
+        check_origin(request)
         expected = settings.api_auth_token.get_secret_value()
-        if not expected:
-            try:
-                trusted_host = request.url.hostname in {"localhost", "127.0.0.1", "::1", "testserver"}
-            except ValueError:
-                trusted_host = False
-            # testserver is only valid for an in-process test client, never a network client.
-            if request.url.hostname == "testserver" and request.client and request.client.host != "testclient":
-                trusted_host = False
-            if not trusted_host:
-                raise HTTPException(403, "로컬 접속 주소가 아닙니다. 외부 호스트는 API_AUTH_TOKEN을 설정하세요.")
         if expected:
             received = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
-            if not hmac.compare_digest(expected, received):
-                raise HTTPException(401, "API_AUTH_TOKEN으로 연결하세요.")
-        elif not request.client or request.client.host not in {"127.0.0.1", "::1", "testclient"}:
-            raise HTTPException(403, "외부 접속에는 API_AUTH_TOKEN 설정이 필요합니다.")
+            local_session = is_local_request(request) and valid_session(request.cookies.get(SESSION_COOKIE, ""), expected)
+            if not local_session and not hmac.compare_digest(expected.encode(), received.encode()):
+                raise HTTPException(401, "앱에 다시 연결하세요. 로컬 화면에서는 자동으로 연결됩니다.")
+        elif not is_local_request(request):
+            raise HTTPException(403, "로컬 접속 주소가 아닙니다. 외부 접속은 앱 인증이 필요합니다.")
 
     router = APIRouter(prefix="/api", dependencies=[Depends(authorize)])
+
+    @app.exception_handler(RequestValidationError)
+    async def safe_validation_error(request: Request, exc: RequestValidationError):
+        # FastAPI's default 422 response echoes the invalid input, including API credentials.
+        return JSONResponse(status_code=422, content={"detail": [
+            {"type": error["type"], "loc": error["loc"], "msg": error["msg"]}
+            for error in exc.errors()
+        ]})
 
     def lookup(opportunity_id: str) -> Opportunity:
         value = store.get("opportunity", opportunity_id)
@@ -113,6 +141,109 @@ def create_app(settings: Settings | None = None, store: Store | None = None) -> 
     def health():
         return {"status": "ok", "version": __version__,
                 "authentication_required": bool(settings.api_auth_token.get_secret_value())}
+
+    @app.post("/api/session/local", tags=["system"])
+    def local_session(request: Request):
+        check_origin(request)
+        if not is_local_request(request) or request.headers.get("x-zero-local") != "1":
+            raise HTTPException(403, "이 컴퓨터의 ZERO 화면에서 연결하세요.")
+        response = JSONResponse({"status": "connected", "mode": "local_browser"})
+        secret = settings.api_auth_token.get_secret_value()
+        if secret:
+            response.set_cookie(SESSION_COOKIE, make_session(secret), max_age=SESSION_SECONDS,
+                                httponly=True, secure=request.url.scheme == "https", samesite="strict", path="/")
+        return response
+
+    @app.get("/api/setup/openrouter/callback", include_in_schema=False)
+    async def openrouter_callback(request: Request, state: str = "", code: str = ""):
+        browser_nonce = request.cookies.get(OAUTH_COOKIE, "")
+        if not state or not code or len(state) > 200 or len(code) > 4096 or not browser_nonce:
+            raise HTTPException(400, "연결 요청이 만료되었거나 일치하지 않습니다. 앱에서 다시 연결하세요.")
+        async with app.state.work_lock:
+            try:
+                result = await app.state.setup.complete_openrouter(state, code, browser_nonce)
+                refresh_runtime()
+                connected = result.get("status") == "ready"
+            except ValueError:
+                connected = False
+        response = RedirectResponse("/?connection=" + ("connected" if connected else "pending"), status_code=303)
+        response.delete_cookie(OAUTH_COOKIE, path="/api/setup/openrouter/callback")
+        return response
+
+    @router.get("/setup/status", tags=["onboarding"])
+    def setup_status():
+        return app.state.setup.status()
+
+    @router.post("/setup/prepare", tags=["onboarding"])
+    async def prepare_setup(request: SetupRequest):
+        async with app.state.work_lock:
+            result = await app.state.setup.prepare(request.provider_preference)
+            refresh_runtime()
+            return result
+
+    @router.post("/setup/openrouter/start", tags=["onboarding"])
+    def start_openrouter(request: Request):
+        browser_nonce = secrets.token_urlsafe(32)
+        try:
+            result = app.state.setup.begin_openrouter(str(request.base_url).rstrip("/"), browser_nonce)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        response = JSONResponse(result)
+        response.set_cookie(OAUTH_COOKIE, browser_nonce, max_age=600, httponly=True,
+                            secure=request.url.scheme == "https", samesite="lax",
+                            path="/api/setup/openrouter/callback")
+        return response
+
+    @router.post("/setup/gov24", tags=["onboarding"])
+    async def connect_gov24(request: Gov24ConnectionRequest):
+        async with app.state.work_lock:
+            try:
+                result = await app.state.setup.connect_gov24(request.key.get_secret_value())
+            except ValueError as exc:
+                raise HTTPException(422, "인증키 형식을 확인하세요. 공백 없이 발급받은 키를 연결하세요.") from exc
+            refresh_runtime()
+            return result
+
+    @router.get("/goals", tags=["execution"])
+    def goals():
+        return goal_service().list()
+
+    @router.post("/goals", tags=["execution"], status_code=201)
+    async def start_goal(request: GoalRequest):
+        async with app.state.work_lock:
+            try:
+                result = await goal_service().run(request)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            finally:
+                refresh_runtime()
+            return result
+
+    @router.get("/goals/{goal_id}", tags=["execution"])
+    def get_goal(goal_id: str):
+        result = goal_service().get(goal_id)
+        if result is None:
+            raise HTTPException(404, "요청한 작업을 찾을 수 없습니다.")
+        return result
+
+    @router.post("/goals/{goal_id}/resume", tags=["execution"])
+    async def resume_goal(goal_id: str):
+        get_goal(goal_id)
+        async with app.state.work_lock:
+            try:
+                result = await goal_service().resume(goal_id)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            finally:
+                refresh_runtime()
+            return result
+
+    @router.get("/artifacts/{artifact_id}", tags=["execution"])
+    def get_artifact(artifact_id: str):
+        result = store.get("artifact", artifact_id)
+        if result is None:
+            raise HTTPException(404, "준비한 결과물을 찾을 수 없습니다.")
+        return result
 
     @router.get("/status", tags=["system"])
     def status():

@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>ZERO — 경제활동 Agent</title>
+  <title>ZERO — AI와 함께하는 경제활동 준비</title>
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/app.js" defer></script>
 </head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="/" aria-label="ZERO 홈"><span class="brand-mark">Z</span>ZERO<span class="version">0.2</span></a>
+    <a class="brand" href="/" aria-label="ZERO 홈"><span class="brand-mark">Z</span>ZERO<span class="version">0.3</span></a>
     <div class="workspace-label">PERSONAL WORKSPACE</div>
     <nav aria-label="주 메뉴">
       <button class="nav-link active" data-page="today"><span>↗</span>오늘 할 일</button>
@@ -26,14 +26,14 @@
     <main>
       <div id="notice" role="status" aria-live="polite" hidden></div>
       <section class="page active" id="page-today">
-        <div class="page-heading"><div><div class="eyebrow">LESS SETUP. MORE DONE.</div><h1>설정부터 준비까지,<br>한 번에 맡기세요.</h1><p>무료 모델을 연결하고, 실제 과업을 찾아 오늘의 준비를 이어갑니다.</p></div><span class="badge good">초기 투입 자본 0원 기준</span></div>
+        <div class="page-heading"><div><div class="eyebrow">YOUR AI. REAL ACTIONS.</div><h1>쓰던 AI와 함께,<br>오늘의 준비를 끝내세요.</h1><p>AI에 ZERO를 연결하면 실제 자료 조회와 문서 준비를 이어갈 수 있습니다. 이 화면에서는 결과를 확인하고 직접 실행합니다.</p></div><a class="secondary" href="https://github.com/tokengeoji/ZERO-Agent/blob/main/docs/mcp.md" target="_blank" rel="noopener noreferrer">AI에 ZERO 연결하기 ↗</a></div>
         <article class="panel mission-panel">
           <div class="panel-title"><div><h2>오늘 가능한 경제활동 준비</h2><p>공개 과업 탐색 → 조건 검토 → 체크리스트 · 초안 · 마감 일정 준비</p></div></div>
-          <form id="goal-form" class="goal-form"><label class="grow">관심 키워드 <span class="optional-label">선택</span><input name="keyword" maxlength="100" placeholder="예: Python, documentation · 비워두면 전체 탐색"></label><label class="small-field">준비할 후보<select name="max_items"><option value="1">1개</option><option value="3" selected>3개</option><option value="5">5개</option></select></label><button class="primary" type="submit">오늘 할 일 실행 ↗</button></form>
-          <p class="form-note">실제 검색 결과와 준비한 파일을 남깁니다. 보상과 참가 자격은 원문의 확인 수준을 함께 표시합니다.</p>
+          <form id="goal-form" class="goal-form"><label class="grow">관심 키워드 <span class="optional-label">선택</span><input name="keyword" maxlength="100" placeholder="예: Python, documentation · 비워두면 전체 탐색"></label><label class="small-field">준비할 후보<select name="max_items"><option value="1">1개</option><option value="3" selected>3개</option><option value="5">5개</option></select></label><button class="primary" type="submit">오늘 할 일 실행 ↗</button><label class="check-label goal-ai-option"><input name="include_llm" type="checkbox">이 웹 화면에서도 별도 AI를 연결해 초안 작성하기 · 선택</label></form>
+          <p class="form-note">기본 실행은 공개 탐색·조건 검토·체크리스트·확인된 마감 일정까지 진행합니다. 연결한 AI와의 초안 작성은 AI 대화에서 이어가며, 실제 신청·납품·입금은 완료한 것으로 표시하지 않습니다.</p>
         </article>
         <div class="today-grid">
-          <article class="panel"><div class="panel-title"><div><h2>ZERO가 처리하는 설정</h2><p>모델·요금·연결 시험·작업 기록을 자동으로 준비합니다.</p></div><button id="auto-setup" class="text-btn">상태 확인 ↻</button></div><div id="setup-tasks" aria-live="polite"></div><div class="setup-actions"><button id="connect-free" class="secondary">무료 AI 연결</button><button id="prefer-local" class="text-btn">설치된 로컬 모델 사용</button></div><p class="form-note">무료 외부 모델은 OpenRouter 로그인·동의가 한 번 필요합니다. 사용 중인 로컬 모델이 있으면 먼저 확인합니다.</p></article>
+          <article class="panel"><div class="panel-title"><div><h2>웹에서 별도 AI 사용 · 선택</h2><p>AI에 ZERO를 연결했다면 이 설정은 필요하지 않습니다.</p></div><button id="auto-setup" class="text-btn">별도 AI 준비 ↻</button></div><div id="setup-tasks" aria-live="polite"></div><div class="setup-actions"><button id="connect-free" class="secondary">무료 AI 연결</button><button id="prefer-local" class="text-btn">설치된 로컬 모델 사용</button></div><p class="form-note">웹만 사용할 때 선택하는 추가 기능입니다. 무료 외부 모델은 OpenRouter 로그인·동의가 필요하며, 설치된 로컬 모델도 사용할 수 있습니다.</p></article>
           <article class="panel"><div class="panel-title"><div><h2>지금 필요한 내 행동</h2><p>본인 확인이나 추가 판단이 필요한 순간을 모아둡니다.</p></div></div><div id="next-action"></div></article>
         </div>
         <article class="panel space-top"><div class="panel-title"><div><h2>실행 기록과 준비 결과</h2><p>완료한 단계, 멈춘 이유, 다음 행동을 이어서 확인하세요.</p></div></div><div id="goal-results" aria-live="polite"></div></article>
@@ -43,7 +43,7 @@
         <div class="metrics">
           <article class="metric"><span>수집한 기회</span><strong id="metric-opps">—</strong><small>저장된 실제 입력 · API 데이터</small></article>
           <article class="metric"><span>기록한 수령 · 절감액</span><strong id="metric-reward">—</strong><small>KRW · 사용자 증빙 기록 기준</small></article>
-          <article class="metric"><span>AI 사용 비용</span><strong id="metric-cost">—</strong><small>제공자 보고 또는 사용량 기준</small></article>
+          <article class="metric"><span>ZERO의 별도 AI 호출 비용</span><strong id="metric-cost">—</strong><small>연결한 AI 앱의 사용료는 포함하지 않음</small></article>
           <article class="metric"><span>진행한 계획</span><strong id="metric-runs">—</strong><small>공통 실행 엔진의 검토 기록</small></article>
         </div>
         <div class="overview-grid">
@@ -63,8 +63,8 @@
       </section>
       <section class="page" id="page-ledger" hidden>
         <div class="page-heading"><div><div class="eyebrow">OUTCOMES & COSTS</div><h1>성과 · 비용</h1><p>예상 보상과 실제로 기록한 성과를 구분합니다.</p></div><button class="primary" id="record-outcome">수령 · 절감 기록 +</button></div>
-        <div class="overview-grid"><article class="panel"><div class="panel-title"><h2>기록한 성과</h2><span class="badge neutral">사용자 입력</span></div><div id="outcomes-list"></div></article><article class="panel"><div class="panel-title"><h2>AI 예산 현황</h2></div><div id="cost-summary"></div><p class="form-note">실패·사용량 미확인 호출의 예약 비용은 유지됩니다. 제공자 청구서와는 차이가 있을 수 있습니다.</p></article></div>
-        <article class="panel space-top"><div class="panel-title"><h2>모델 호출 기록</h2></div><div id="cost-calls" class="table-scroll"></div></article>
+        <div class="overview-grid"><article class="panel"><div class="panel-title"><h2>기록한 성과</h2><span class="badge neutral">사용자 입력</span></div><div id="outcomes-list"></div></article><article class="panel"><div class="panel-title"><h2>ZERO의 별도 AI 예산</h2></div><div id="cost-summary"></div><p class="form-note">ZERO가 직접 호출한 모델만 집계합니다. 연결한 AI 앱의 토큰·요금은 알 수 없으며, 총비용 0원을 뜻하지 않습니다. 실패·사용량 미확인 호출의 예약 비용은 유지됩니다.</p></article></div>
+        <article class="panel space-top"><div class="panel-title"><h2>ZERO의 별도 모델 호출 기록</h2></div><div id="cost-calls" class="table-scroll"></div></article>
       </section>
       <footer>ZERO Agent <span>·</span> 근거 기반 경제활동 준비 <span>·</span> <a href="/docs" target="_blank" rel="noopener">API 문서 ↗</a></footer>
     </main>

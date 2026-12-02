@@ -233,9 +233,246 @@ async def test_real_stdio_sdk_client_initializes_lists_and_calls(tmp_path):
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
             assert {"discover", "plan", "checklist", "deadline", "coupon_calculate",
-                    "prepare_workspace", "run_goal", "resume_goal", "list_goals", "get_artifact"} <= names
+                    "prepare_workspace", "run_goal", "resume_goal", "list_goals", "get_artifact",
+                    "get_preparation_context", "save_client_preparation", "get_client_review_context",
+                    "save_client_review", "cost_status"} <= names
             response = await session.call_tool("list_opportunities", arguments={})
             assert not response.isError
             data = json.loads(response.content[0].text)
             assert data["opportunities"] == []
             assert data["count"] == 0
+
+
+def forbid_server_inference(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Host-only tools must not construct or call a server model/provider/setup")
+
+    monkeypatch.setattr("zero_agent.setup.SetupManager.__init__", forbidden)
+    monkeypatch.setattr("zero_agent.setup.SetupManager.prepare", forbidden)
+    monkeypatch.setattr("zero_agent.providers.ProviderCatalog.__init__", forbidden)
+    monkeypatch.setattr("zero_agent.llm.LlmService.__init__", forbidden)
+
+
+async def test_sdk_schemas_default_to_host_and_mark_context_writes(tmp_path):
+    from zero_agent.goals import GoalRequest
+
+    server = create_mcp(settings_for(tmp_path))
+    tools = {tool.name: tool for tool in await server.list_tools()}
+    schema = tools["run_goal"].inputSchema
+    request_schema = schema["$defs"][schema["properties"]["request"]["$ref"].rsplit("/", 1)[1]]
+    assert request_schema["properties"]["include_llm"]["default"] is False
+    assert GoalRequest().include_llm is True  # The shared REST contract is unchanged.
+    assert tools["prepare_workspace"].inputSchema["properties"]["enable_server_llm"]["default"] is False
+    for name in ("get_preparation_context", "save_client_preparation",
+                 "get_client_review_context", "save_client_review"):
+        assert tools[name].annotations.readOnlyHint is False
+        assert tools[name].annotations.openWorldHint is False
+    assert tools["cost_status"].annotations.readOnlyHint is True
+
+
+async def test_host_setup_and_costs_need_no_provider_or_model_even_when_configured(tmp_path, monkeypatch):
+    forbid_server_inference(monkeypatch)
+    server = create_mcp(settings_for(
+        tmp_path, llm_api_key="test-only-provider-key", llm_model_cheap="synthetic-existing-model",
+        llm_base_url="https://example.com/test-only-provider",
+    ))
+    status = unpack(await server.call_tool("configuration_status", {}))
+    assert status["llm_configured"] is True
+    assert status["inference_mode"] == "host"
+    assert status["server_llm_required"] is False
+    assert status["host_model_control"] == "host_client"
+    assert status["host_inference_cost_krw"] is None
+    ready = unpack(await server.call_tool("prepare_workspace", {}))
+    assert ready["status"] == "ready" and ready["inference_mode"] == "host"
+    assert ready["server_model_probe_performed"] is False
+    assert ready["account_connection_required"] is False
+    assert ready["capabilities"]["public_github_discovery"] == "available_not_yet_fetched"
+    costs = unpack(await server.call_tool("cost_status", {}))
+    assert costs["server_llm"]["call_count"] == 0
+    assert costs["server_llm"]["measured_cost_krw"] == "0"
+    assert costs["host_inference_cost_status"] == "unknown"
+    assert costs["total_workflow_cost_krw"] is None
+    assert "test-only-provider-key" not in json.dumps([status, ready, costs])
+
+
+async def test_default_goal_fetches_and_prepares_with_host_next_steps_without_server_llm(tmp_path, monkeypatch):
+    from zero_agent.connectors.github import GithubBountyConnector
+
+    forbid_server_inference(monkeypatch)
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"items": [{
+            "title": "Synthetic MCP goal fixture", "body": "Isolated fixture, no actual income.",
+            "state": "open", "html_url": "https://github.com/test-owner/test-repo/issues/1",
+            "labels": [{"name": "bounty"}],
+        }]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        class FixtureGithubConnector(GithubBountyConnector):
+            def __init__(self, token="", repos=None, **kwargs):
+                super().__init__(token, repos, client=client)
+
+        monkeypatch.setattr("zero_agent.mcp_server.GithubBountyConnector", FixtureGithubConnector)
+        monkeypatch.setattr("zero_agent.goals.GithubBountyConnector", FixtureGithubConnector)
+        store = Store(tmp_path / "zero.sqlite3")
+        server = create_mcp(settings_for(tmp_path), store)
+        args = {"request": {"idempotency_key": "test-only-host-goal"}}
+        result = unpack(await server.call_tool("run_goal", args))
+        replay = unpack(await server.call_tool("run_goal", args))
+        resumed = unpack(await server.call_tool("resume_goal", {"goal_id": result["id"]}))
+        assert result == replay == resumed
+        with pytest.raises(ToolError, match="같은 실행 키"):
+            await server.call_tool("run_goal", {"request": {**args["request"], "keyword": "conflicting"}})
+    assert len(requests) == 1
+    assert requests[0].url.host == "api.github.com"
+    assert result["status"] == "completed"
+    assert result["request"]["include_llm"] is False
+    assert result["inference_mode"] == "host"
+    assert result["completion_scope"] == "server_steps_only"
+    assert result["client_next_steps_kind"] == "initial_suggestions"
+    assert len(result["selected_ids"]) == 1
+    assert result["client_next_steps"] == [{
+        "tool": "get_preparation_context",
+        "arguments": {"opportunity_id": result["selected_ids"][0], "mode": "draft"},
+    }]
+    assert store.get("opportunity", result["selected_ids"][0])["source"] == "github"
+    assert {item["kind"] for item in result["artifacts"]} == {"checklist"}
+    assert result["summary"]["submitted_count"] == 0
+    assert result["summary"]["realized_income_krw"] is None
+    assert store.outcomes() == []
+    assert store.cost_summary()["call_count"] == 0
+    goals = unpack(await server.call_tool("list_goals", {}))
+    assert goals["goals"] == [result]
+
+
+async def test_server_setup_remains_explicit_opt_in(tmp_path, monkeypatch):
+    from zero_agent.models import ConnectorResult
+
+    calls = []
+
+    class FixtureSetup:
+        def __init__(self, settings, store):
+            self.settings = settings
+
+        async def prepare(self, preference):
+            calls.append(preference)
+            return {"status": "waiting_user", "llm_ready": False, "provider": preference}
+
+    async def empty_public_fixture(*args, **kwargs):
+        return ConnectorResult(source="github", status="ok", opportunities=[], message="Test-only empty page")
+
+    monkeypatch.setattr("zero_agent.mcp_server.SetupManager", FixtureSetup)
+    monkeypatch.setattr("zero_agent.connectors.github.GithubBountyConnector.fetch", empty_public_fixture)
+    store = seeded_store(tmp_path)
+    server = create_mcp(settings_for(tmp_path), store)
+    await server.call_tool("prepare_workspace", {})
+    assert calls == []
+    result = unpack(await server.call_tool("prepare_workspace", {
+        "enable_server_llm": True, "provider_preference": "ollama",
+    }))
+    assert calls == ["ollama"]
+    assert result["status"] == "waiting_user"
+    assert result["inference_mode"] == "server_llm"
+    goal = unpack(await server.call_tool("run_goal", {"request": {
+        "include_llm": True, "include_gov24": False, "idempotency_key": "test-server-explicit-goal",
+    }}))
+    assert calls == ["ollama", "auto"]
+    assert goal["inference_mode"] == "server_llm" and goal["request"]["include_llm"] is True
+    assert goal["client_next_steps"] == []
+    assert goal["status"] == "waiting_user"
+    assert store.cost_summary()["call_count"] == 0
+
+
+async def test_actual_stdio_context_save_review_roundtrip_is_client_supplied_not_income(tmp_path):
+    # All source text and AI output below are synthetic fixtures, not an actual model response.
+    data_dir = tmp_path / "stdio-data"
+    store = seeded_store(data_dir)
+    original = store.get("opportunity", "mcp-unit-fixture")
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "zero_agent.mcp_server"],
+        cwd=tmp_path,
+        env={"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"), "DATA_DIR": str(data_dir)},
+    )
+    async with stdio_client(parameters) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+
+            async def call(name, arguments):
+                response = await session.call_tool(name, arguments)
+                assert not response.isError
+                return json.loads(response.content[0].text)
+
+            context = await call("get_preparation_context", {"opportunity_id": "mcp-unit-fixture"})
+            assert context["next_tool"] == "save_client_preparation"
+            source = context["DATA"]["sources"][-1]
+            quote = {"source_id": source["source_id"], "quote": source["text"]}
+            content = {
+                "summary": "Synthetic client draft for an isolated transport test.",
+                "checklist": ["Check the synthetic source."], "unknowns": ["Payment is unverified."],
+                "draft": "Synthetic draft only; no actual submission or income.", "source_quotes": [quote],
+            }
+            invalid = await session.call_tool("save_client_preparation", {
+                "request_id": context["request_id"], "idempotency_key": "test-invalid-quote",
+                "content": {**content, "source_quotes": [{**quote, "quote": "A fabricated source claim"}]},
+            })
+            assert invalid.isError
+            assert store.list("artifact") == []
+            save_args = {"request_id": context["request_id"], "content": content,
+                         "idempotency_key": "test-only-stdio-client-draft"}
+            artifact = await call("save_client_preparation", save_args)
+            assert await call("save_client_preparation", save_args) == artifact
+            assert artifact["status"] == "needs_review"
+            assert artifact["provenance"] == "mcp_client_supplied"
+            review_context = await call("get_client_review_context", {"artifact_id": artifact["id"]})
+            review_args = {
+                "request_id": review_context["request_id"], "idempotency_key": "test-only-stdio-client-review",
+                "review": {"verdict": "pass", "reasons": ["Synthetic fixture quote matches the source."],
+                           "unsupported_claims": [], "source_quotes": [quote]},
+            }
+            reviewed = await call("save_client_review", review_args)
+            assert await call("save_client_review", review_args) == reviewed
+            assert reviewed["status"] == "client_reviewed"
+            assert reviewed["independent_review_verified"] is False
+            assert reviewed["model_call_attempted"] is False
+            assert reviewed["external_action_performed"] is False
+            assert await call("get_artifact", {"artifact_id": artifact["id"]}) == reviewed
+            costs = await call("cost_status", {})
+            assert costs["server_llm"]["call_count"] == 0
+            assert costs["host_inference_cost_krw"] is None
+            assert costs["total_workflow_cost_krw"] is None
+    assert store.get("opportunity", "mcp-unit-fixture") == original
+    assert store.outcomes() == []
+    assert len(store.list("artifact")) == 1
+
+
+@pytest.mark.parametrize("uv_path", ["/test-only/uv", None])
+def test_print_config_resolves_paths_without_setup_secrets_or_writes(tmp_path, monkeypatch, capsys, uv_path):
+    from zero_agent import mcp_server
+
+    data_dir = tmp_path / "uncreated-data"
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("LLM_API_KEY", "synthetic-print-config-secret")
+    monkeypatch.setenv("API_AUTH_TOKEN", FIXTURE_TOKEN)
+    monkeypatch.setattr(sys, "argv", ["zero-mcp", "--print-config"])
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Printing configuration must not initialize the workspace or server")
+
+    monkeypatch.setattr(mcp_server, "load_managed_settings", forbidden)
+    monkeypatch.setattr(mcp_server, "ensure_local_auth", forbidden)
+    monkeypatch.setattr(mcp_server, "create_mcp", forbidden)
+    monkeypatch.setattr(mcp_server.shutil, "which", lambda name: uv_path)
+    mcp_server.main()
+    printed = capsys.readouterr().out
+    config = json.loads(printed)["mcpServers"]["zero-agent"]
+    project = Path(__file__).resolve().parents[1]
+    assert config["command"] == (uv_path or sys.executable)
+    assert config["args"] == (["--directory", str(project), "run", "--frozen", "zero-mcp"]
+                              if uv_path else ["-m", "zero_agent.mcp_server"])
+    assert config["env"] == {"DATA_DIR": str(data_dir)}
+    assert "synthetic-print-config-secret" not in printed
+    assert FIXTURE_TOKEN not in printed
+    assert not data_dir.exists()

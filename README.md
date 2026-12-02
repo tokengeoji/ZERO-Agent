@@ -1,18 +1,20 @@
 # ZERO Agent
 
-GitHub 저장소: [tokengeoji/ZERO-Agent](https://github.com/tokengeoji/ZERO-Agent)
+**쓰고 있는 AI에 실제 경제활동의 조회·조건 검토·준비·기록 기능을 연결하는 MCP.**
 
-**실제 경제적 기회를 찾고, 근거와 비용을 검토하고, 신청·작업 준비를 이어주는 통합 Agent.**
+[GitHub 저장소](https://github.com/tokengeoji/ZERO-Agent) · [MCP 연결 안내](docs/mcp.md) · [대회 대응](docs/competition.md)
 
-지원사업·유급 과업·상품권·이벤트·절약 항목은 하나의 `Opportunity`와 공통 실행 흐름을 사용합니다. 기존에 경험한 LangGraph, 역할 분리, 독립 검토, OCR, 모델 라우팅, 비용 관측을 새 서비스에 결합했습니다.
+지원사업·유급 과업·상품권·이벤트·절약 항목은 하나의 `Opportunity`와 공통 실행 흐름을 사용합니다. LangGraph, 역할 분리, 원문 검토, OCR, 비용 관측을 결합하되, 기본 경로의 문장 작성과 판단은 **사용자가 이미 연결한 AI**가 맡습니다. ZERO는 실제 조회, 계산, 검증과 저장을 수행합니다.
 
-## v0.2 — 설정도 Agent의 일
+## v0.3 — 사용 중인 AI에서 바로 이어가기
 
-**환경변수를 채우는 일부터 맡길 수 있도록 바꿨습니다.** 앱이 접속 인증과 로컬 기록을 준비하고, 현재 사용 가능한 무료 모델의 가격·응답 기능을 확인해 선택합니다. **오늘 할 일 실행**은 공개 과업 탐색, 공통 조건 검토, 체크리스트·마감 일정·AI 초안 준비를 실제로 수행하고 결과를 저장합니다.
+**MCP 기본 경로에는 별도 LLM 키·모델 이름·토큰 단가·환율 설정이 필요하지 않습니다.** ZERO가 맥락과 출력 형식을 제공하면 연결한 AI가 초안을 작성하고, ZERO가 JSON 형식·원문 인용·원문 버전을 검사한 뒤 결과를 저장합니다. 같은 원문으로 이미 만든 결과도 찾아볼 수 있습니다.
 
-단일 이용자의 로컬 워크스페이스입니다. 실제 수익·환불·외부 제출은 완료했다고 표시하지 않습니다. 모델 품질과 수익 성과는 아직 실측하지 않았습니다.
+서버가 AI 앱의 모델을 변경하거나 기존 구독을 API 키처럼 사용하는 방식은 아닙니다. 모델 선택·추론·사용 한도는 연결한 AI 앱이 관리합니다. ZERO에서 별도 모델을 호출하지 않은 것과 전체 이용료가 무료인 것은 다릅니다. 호스트의 토큰·비용을 받지 못한 경우 **미확인**으로 표시합니다. [공식 MCP 구조 설명](https://modelcontextprotocol.io/docs/learn/architecture)
 
-## 바로 실행
+현재는 단일 이용자 워크스페이스입니다. 공개 과업 탐색, 조건 검토, 체크리스트·일정·초안 준비와 저장을 구현했습니다. **외부 신청·납품·환불·입금은 실행하지 않으며 실제 수익은 아직 검증하지 않았습니다.**
+
+## MCP로 시작하기
 
 Python 3.11–3.13과 [uv](https://docs.astral.sh/uv/getting-started/installation/)가 설치된 환경에서:
 
@@ -20,67 +22,77 @@ Python 3.11–3.13과 [uv](https://docs.astral.sh/uv/getting-started/installatio
 git clone https://github.com/tokengeoji/ZERO-Agent.git
 cd ZERO-Agent
 uv sync --frozen
-uv run zero-agent --open
+uv run --frozen zero-mcp --print-config
 ```
 
-`.env` 파일을 만들 필요가 없습니다. 웹 화면은 <http://127.0.0.1:8000>입니다. `--open`을 생략하면 브라우저를 직접 열 수 있습니다.
+마지막 명령은 현재 설치 경로에 맞는 로컬 MCP 연결 JSON을 출력합니다. 서버를 실행하거나 비밀값을 출력하지 않습니다. 출력된 설정을 **로컬 stdio MCP를 지원하는 AI 클라이언트**에 등록한 뒤 다음처럼 요청할 수 있습니다.
 
-1. **오늘 할 일 실행**을 누릅니다. 관심 키워드는 선택 사항입니다.
-2. 이미 실행 중인 Ollama의 설치된 로컬 모델이 있으면 자동으로 확인합니다. 없으면 **무료 AI 연결**에서 OpenRouter 공식 로그인·동의를 한 번 진행합니다. 앱이 키 교환·보관·모델 선택·가격 설정·실제 연결 시험을 처리합니다.
-3. 로그인 전에도 공개 과업 탐색과 로컬 체크리스트 생성은 진행합니다. 연결을 마치고 돌아오면 남은 AI 준비를 이어갑니다. 완료한 결과물과 단계별 상태는 화면에 남습니다.
+> ZERO로 오늘 준비할 수 있는 공개 과업을 찾아줘. 근거와 미확인 조건을 확인하고, 문서 초안을 작성해 저장해줘. 이미 준비한 문서가 있으면 읽고 이어서 검토해줘.
 
-처음에는 데이터가 비어 있습니다. 공개 API에서 받은 실제 원문을 저장하고, 조회가 실패하거나 결과가 없으면 그대로 표시합니다. 샘플 과업·가짜 수령액을 서비스 데이터로 채우지 않습니다.
+클라이언트마다 설정 형식·연결 권한·전송 방식이 다릅니다. 모든 AI 앱·요금제가 이 로컬 설정을 지원한다고 가정하지 않습니다. 원격 HTTP 연결과 인증은 [MCP 설계](docs/mcp.md)를 확인하세요.
 
-## 이전에 직접 입력하던 항목은 어떻게 바뀌었나
+### 연결한 AI와 ZERO가 함께 처리하는 흐름
 
-| 항목 | 앱이 처리하는 일 | 사용자가 필요한 순간 |
+| 단계 | 연결한 AI | ZERO MCP |
 |---|---|---|
-| GitHub 저장소 목록 | 공개 `bounty` 이슈 검색, 실제 저장소·출처 기록 | 필요 없음. 특정 저장소로 좁히는 설정은 선택 |
-| GitHub 토큰 | 공개 조회는 토큰 없이 수행 | 추가 권한이 필요한 작업은 이번 버전의 범위 밖 |
-| LLM 키·API 주소 | OpenRouter PKCE 연결 후 자동 교환·저장; 로컬 Ollama는 키 없음 | 제공자 로그인·동의 |
-| 작업별 모델 | 현재 공식 모델 목록에서 조건에 맞는 모델 선택 | 모델 이름 입력 불필요 |
-| 모델 단가·환율 | 명시된 무료 토큰 가격 확인, 무료 전용 요청 상한 적용 | 무료 모델 호출에는 환율 입력 불필요. USD 보상의 KRW 환산은 미확인 유지 |
-| 사용 예산 | 무료 연결은 금액 예산 0원; 앱 호출 한도 기본 40회/UTC일·10회/분 | 무료 한도 소진 시 기다리거나 준비 결과 검토 |
-| Langfuse | 로컬 SQLite에 단계·결과물·모델 비용 기본 기록 | 외부 관측을 원할 때만 선택 연결 |
-| 앱 접속 토큰 | 자동 생성·보관, 이 컴퓨터의 화면은 안전한 로컬 세션으로 자동 연결 | 원격 API/MCP 운영 시 관리자 연결 설정 |
-| 정부24 | 발급 키의 실제 API 확인·저장, 기존 키 자동 점검 | 본인 계정의 공공데이터포털 활용 신청·발급은 필요. 앱의 추가 연결 화면에 한 번 연결 |
+| 맡기기 | 요청을 해석하고 `run_goal` 호출 | 공개 과업 조회, 공통 계획, 체크리스트·확인된 일정 저장 |
+| 작성 자료 확보 | 실제 후보의 `get_preparation_context` 호출 | 가린 원문·미확인 값·출력 스키마·원문 버전·기존 결과 안내 |
+| 초안 작성 | 받은 근거로 JSON 초안 작성 | `save_client_preparation`에서 형식·정확한 인용·만료·원문 변경 검사 후 저장 |
+| 다시 검토 | `get_client_review_context`의 원문과 후보 문서를 대조 | `save_client_review`에서 검토 근거와 대상 문서 버전을 검사 후 기록 |
+| 조회·재개 | 저장된 문서를 읽고 필요한 다음 단계 선택 | 서버 실행 체크포인트와 저장 멱등키로 반복 요청 처리 |
 
-무료 외부 모델의 공급·한도는 바뀔 수 있습니다. 실제 모델 호출마다 무료 조건을 다시 확인하며 유료 모델로 자동 전환하지 않습니다. 설치된 로컬 모델도 API 사용료 0원만 뜻하며 장비·전기 비용을 측정한 것은 아닙니다. [자동 설정](docs/automatic-setup.md) · [무료 모델 정책과 공식 근거](docs/free-models.md)
+초안과 검토는 `mcp_client_supplied` 출처로 남깁니다. 인용문 일치가 모든 주장이나 자격을 검증한 것은 아니며, 동일 AI가 수행한 검토를 독립 모델의 검토로 승격하지 않습니다. 서버 작업 완료와 호스트의 후속 작성·검토 완료도 구분합니다. [클라이언트 문서 준비 계약](docs/client-preparation.md)
 
-### 어떤 일을 실제로 실행하나
+## 무엇을 설정해야 하나
 
-- **준비:** 접속 인증 생성, 모델·가격 탐색, 계정 연결, 실제 추론 시험, 로컬 기록 준비.
-- **탐색:** GitHub 공개 과업 조회, 선택적으로 정부24 조회, 원문 URL·수집 시각·내용 저장.
-- **판단:** 같은 LangGraph 엔진으로 자본·시간·자격·근거·미확인 조건 검토.
-- **결과물:** 체크리스트 Markdown, 확인된 마감의 ICS, 무료 AI 초안과 별도 호출의 검토 결과 저장.
-- **재개:** 동일 실행 키는 중복 실행하지 않고, 연결 전 남은 작업을 이어서 수행. 완료 여부가 불명확한 모델 호출은 자동으로 반복하지 않음.
+| 기능 | MCP 기본 사용 시 |
+|---|---|
+| 작성·검토 AI | 연결한 AI 앱 사용. ZERO의 별도 LLM 키 불필요 |
+| 모델 선택·사용 한도 | 연결한 AI 앱에서 관리. ZERO가 임의 변경하지 않음 |
+| GitHub 공개 과업 | 저장소 목록·토큰 없이 검색 가능. 외부 네트워크와 공개 API 한도는 필요 |
+| 실행·결과물 기록 | 로컬 SQLite에 자동 저장 |
+| 비용 표시 | ZERO의 별도 모델 비용과 호스트 비용 미확인을 구분 |
+| 정부24 추가 조회 | 본인 활용 신청으로 발급된 키가 있을 때 선택 연결 |
+| 로컬 OCR | 시스템 Tesseract와 한국어·영어 언어 데이터 설치 필요 |
+| 원격 MCP 운영 | HTTPS·호스트·클라이언트 인증 구성 필요 |
 
-자동 광고 시청·임의 이벤트 응모·코인 거래·외부 신청·납품·환불·지급은 구현되어 있지 않습니다. 준비 자료를 만든 것과 돈을 받거나 외부 제출한 것을 구분합니다. [실행 상태와 재개 설계](docs/goal-execution.md)
+처음 데이터베이스는 비어 있습니다. 실제 API 응답과 이용자가 제공한 원문만 저장하고, 조회 실패·빈 결과를 가짜 과업으로 채우지 않습니다. `bounty` 검색 결과는 보상이나 AI 활용이 보장된 과업이 아닌 검토 후보입니다.
 
-### 명령줄에서도 실행
+## 웹 화면과 별도 서버 AI — 선택
 
 ```bash
-# 비밀값 없이 설정 상태 확인
-uv run zero-agent doctor
-
-# 무료 모델과 연결 조건 확인
-uv run zero-agent setup
-
-# 실제 공개 탐색부터 준비 결과까지 한 번에 실행
-uv run zero-agent run --keyword documentation --max-items 3
-
-# 모델 연결 없이 공개 탐색·로컬 문서만 준비
-uv run zero-agent run --no-llm
-
-# 저장된 작업 이어서 실행
-uv run zero-agent resume --goal-id <실행_기록_ID>
+uv run --frozen zero-agent --open
 ```
 
-키는 채팅이나 GitHub에 붙이지 않습니다. 자동 연결값은 앱이 비공개로 저장합니다. 기존 환경변수 방식은 선택한 사용자 제공 모델·외부 관측·운영 설정을 위한 고급 기능으로 유지합니다. [.env.example](.env.example)은 필수 입력표가 아닙니다.
+웹은 <http://127.0.0.1:8000>입니다. `.env` 없이 인증과 로컬 기록을 준비합니다. **오늘 할 일 실행**은 기본적으로 공개 탐색·조건 검토·로컬 문서를 만들며, 별도 서버 AI 옵션은 꺼져 있습니다. MCP 클라이언트에서 이어갈 때 추가 모델 연결은 필요하지 않습니다.
+
+웹만 사용하면서 AI 문서를 작성하려면 해당 옵션을 켜고 **무료 AI 연결** 또는 설치된 Ollama를 선택할 수 있습니다. 기존 OpenRouter PKCE 로그인·키 보관·무료 모델 확인·실제 추론 시험·호출 횟수 제한을 유지합니다. MCP에서도 `prepare_workspace(enable_server_llm=true)`와 `run_goal(include_llm=true)`를 명시한 경우에만 이 경로를 사용합니다.
+
+무료 모델의 공급·한도는 변할 수 있으며 실제 호출마다 무료 조건을 재확인합니다. 유료 경로로 자동 전환하지 않습니다. 서버 추론의 기본 생성·검토 모델 선택은 자동 온보딩으로 설정되지만, 성능을 학습하는 동적 라우터를 구현했다고 주장하지 않습니다. [자동 설정](docs/automatic-setup.md) · [무료 모델 정책](docs/free-models.md)
+
+기존 환경변수와 [.env.example](.env.example)은 사용자 제공 모델·외부 관측·운영 설정을 위한 선택 사항입니다. 키는 채팅이나 GitHub에 붙이지 않습니다.
+
+### 명령줄
+
+```bash
+# 설정 유무만 확인
+uv run --frozen zero-agent doctor
+
+# 별도 모델 없이 공개 탐색·로컬 문서 준비
+uv run --frozen zero-agent run --no-llm --keyword documentation --max-items 3
+
+# 저장된 서버 작업 이어서 실행
+uv run --frozen zero-agent resume --goal-id <실행_기록_ID>
+
+# 선택: 별도 무료 모델 연결 확인
+uv run --frozen zero-agent setup
+```
+
+기존 CLI `run`은 `--no-llm`을 생략하면 서버 AI 준비도 요청합니다. MCP의 기본값과 구분합니다.
 
 ### 로컬 OCR
 
-이미지는 메모리에서 처리하고 원본을 저장하거나 외부 모델로 보내지 않습니다. 시스템에 Tesseract와 한국어·영어 언어 데이터가 필요합니다.
+이미지는 메모리에서 처리하고 원본을 저장하거나 외부 모델에 보내지 않습니다.
 
 ```bash
 # Ubuntu / Debian
@@ -88,111 +100,72 @@ sudo apt-get install tesseract-ocr tesseract-ocr-kor tesseract-ocr-eng
 tesseract --list-langs
 ```
 
-Windows에서는 Tesseract를 설치하고 `tesseract.exe`가 PATH에 보이도록 설정해야 합니다. `OCR_LANGUAGE=kor+eng` 기본값에 필요한 언어 데이터가 없으면 설치 필요 상태를 반환합니다. OCR 식별자 가림은 완전한 개인정보 제거를 보장하지 않습니다. [데이터 처리 계약](docs/data-contracts.md)
+Windows에서는 Tesseract를 설치하고 실행 파일이 PATH에 보이도록 설정합니다. 필요한 언어 데이터가 없으면 설치 필요 상태를 반환합니다. 정규식 가림은 완전한 개인정보 제거를 보장하지 않습니다. [데이터 계약](docs/data-contracts.md)
 
-## 구현한 흐름
+## 구현과 실제 검증의 범위
 
-1. **입력:** 정부24·GitHub API의 실제 응답 또는 이용자가 직접 제공한 원문을 수집합니다.
-2. **공통 분석:** 출처·자격·금액·기한·자동화 허용·미확인 항목을 검토합니다.
-3. **계획:** 자본·시간·작업 수 한도 내에서 조건부 순가치를 비교합니다. 근거 없는 지급 확률은 추정하지 않습니다.
-4. **실행 준비:** 체크리스트, 마감 ICS, 선택적 AI 문서 초안과 독립 검토를 제공합니다.
-5. **기록:** 계획·도구 결과·모델 비용을 SQLite에 저장합니다. 성과는 실제 발생 후 이용자가 증빙 요약과 함께 기록합니다.
-
-| 기능 | 코드 상태 | 실서비스 검증 상태 |
+| 기능 | 구현·확인 | 아직 필요한 검증 |
 |---|---|---|
-| 통합 웹·REST API·SQLite | 구현 및 자동 테스트 | API 로컬 확인; 웹 시각 검수 미완료 |
-| LangGraph 공통 계획·독립 규칙 검토 | 구현 및 자동 테스트 | 실제 사용자 평가 데이터 필요 |
-| 정부24·GitHub 수집 | 공개 GitHub 무설정 조회·선택 정부24 구현 | 실행 환경의 외부망 제한으로 실제 수집 실증 미완료 |
-| OCR·식별자 가림 | 구현·모의/이미지 입력 테스트 | 실제 사용자 상품권 데이터 필요 |
-| 무료 모델 선택·PKCE·추론 시험·초안·별도 검토 | 구현·HTTP 모의 통합 테스트 | 실제 계정 동의 및 모델 품질 실증 필요 |
-| 비용 예약·캐시·토큰 집계 | 구현·동시성/실패 테스트 | 실제 청구 및 절감 비교 필요 |
-| Langfuse | 선택적 연동 코드 | 실계정 전송 확인 필요 |
-| MCP stdio·Streamable HTTP | SDK 초기화·도구 호출·인증 테스트 | 대회 빌더 호환은 미확인 |
-| 상품권 환불액 | 근거와 적용 조건을 입력받는 계산 구현 | 정책 자동 판정·실제 환불은 미지원 |
-| 광고 시청·외부 신청·납품·환불 자동 실행 | 미구현 | 공식 권한·API·약관 확인 필요 |
-| VLM 이미지 분석 | 설계만 | 원본 이미지의 외부 전송은 현재 기능에 없음 |
+| MCP stdio·Streamable HTTP | 실제 SDK 초기화·도구 호출·인증 테스트 | 실제 AI 호스트·대회 빌더 연결 |
+| 호스트 AI 초안 저장·검토 | 원문 버전·인용·만료·멱등성·출처 기록 | 실제 호스트의 문장 품질과 사용자 시간 측정 |
+| GitHub 후보 탐색 | 무설정 조회; 실제 검색 응답 3건 재생 확인 | 앱의 직접 외부 HTTP·현재 과업 지급 조건 |
+| 정부24 | 목록 어댑터·미설정·오류 처리 | 실키 연동 |
+| LangGraph 조건·순가치 비교 | 규칙·Decimal·예산·미확인 보존 테스트 | 실제 사용자 판단 라벨 평가 |
+| 체크리스트·ICS | 파일 생성·중복 요청 처리 | 실제 사용자의 활용 결과 |
+| OCR | 이미지 입력·가림 테스트 | 동의받은 실이미지 정확도 |
+| 별도 무료 AI·PKCE·비용 원장 | 모의 HTTP·실제 SDK 통합·동시성 테스트 | 실제 제공자 동의·품질·청구 대조 |
+| 외부 신청·납품·환불·입금 | 미구현 | 공식 쓰기 API·권한·결과 조회·멱등성 구현 |
 
-실제 지급액과 소멸 방지 추정액을 합산하지 않습니다. 서로 다른 통화도 임의로 합산하지 않습니다. `source_stated`는 공고에 금액이 적혀 있다는 의미이며 지급 완료라는 뜻이 아닙니다. 직접 등록한 자료는 `user_reported`로 표시합니다.
+`source_stated`는 원문에 금액이 있다는 뜻이며 지급 완료가 아닙니다. 직접 등록한 자료와 성과는 `user_reported`입니다. 기대 금액·현금·포인트·절감을 임의로 합산하거나 모르는 확률·비용을 0으로 채우지 않습니다.
 
-항목 상세의 **원문 대조 · 판단 결과 기록**에서 직접 확인한 수치와 근거를 입력할 수 있습니다. 저장된 인용문과 금액이 일치할 때 조건부 순가치 계산에 사용하며, 원문 자체가 공식 검증된 것으로 승격되지는 않습니다. 지급 확률 등 하나라도 모르면 그대로 `review`에 남겨둡니다.
+[검증 기록](docs/verification.md)에는 합성 fixture, 실제 응답 재생, 직접 네트워크 연결과 실제 성과를 구분해 기록합니다. 자동 테스트 통과만으로 실수익·실계정 연결·배포 완료를 주장하지 않습니다.
 
-## 프로젝트 구성
+## 구조
 
 ```text
 src/zero_agent/
-  models.py              공통 데이터·증빙·계획 계약
-  engine.py              LangGraph 검증·평가·우선순위·독립 검토
+  mcp_server.py          MCP 도구·호스트 AI 기본 경로·연결 설정 출력
+  client_preparation.py 호스트 문서의 원문 대조·버전·멱등 저장·검토 출처
+  goals.py               공통 목표 실행·체크포인트·재개
+  models.py / engine.py  공통 자료·근거·LangGraph 규칙 검토
   economics.py           Decimal 순가치 계산
-  coupons.py             근거 입력 기반 환불액 계산
   connectors/            정부24·GitHub·로컬 OCR
-  providers.py           실제 무료 모델 목록·설치된 로컬 모델 확인
-  managed.py / setup.py   비공개 자동 설정·PKCE·실제 연결 시험
-  goals.py               목표 실행·단계별 결과·중복 방지·재개
-  llm.py                 모델 라우팅·원문 검증·캐시·비용 통제
-  observability.py       내용 없는 Langfuse 관측
   actions.py             체크리스트·마감 일정 파일
   store.py               SQLite 상태·원가·성과 기록
-  api.py                 FastAPI 엔드포인트
-  mcp_server.py          공통 기능을 제공하는 MCP 서버
-  web/                   한국어 웹 대시보드
-docs/                    세부설계·출처·검증·대회 대응
-scripts/evaluate.py      실제 데이터와 사람의 판단 라벨을 이용한 평가
-tests/                   격리된 회귀·동시성·MCP·HTTP 모의 테스트
+  providers.py / setup.py 선택적 서버 모델 탐색·PKCE·연결 시험
+  managed.py / llm.py    비공개 설정·서버 모델 호출·캐시·비용 통제
+  api.py / web/          선택적 REST API·한국어 대시보드
 ```
 
-## Docker 실행 — 선택 운영 방식
-
-Docker Compose가 설치된 환경에서 `.env` 없이 시작할 수 있습니다.
+## 검증 명령
 
 ```bash
-docker compose up --build
-```
-
-호스트의 `127.0.0.1:8000`에만 포트를 공개하고 인증정보는 컨테이너가 자동 생성합니다. Docker bridge를 통한 접속은 네이티브 로컬 세션으로 취급하지 않으므로, 이 운영 방식은 관리자 토큰 연결이 필요합니다. 본인 터미널에서 다음 명령으로 확인한 토큰을 앱의 **추가 연결 → 다른 컴퓨터에서 접속하는 경우**에 입력합니다.
-
-```bash
-docker compose exec zero zero-agent access-token
-```
-
-토큰은 공개 문서·로그에 올리지 않습니다. 데이터는 `zero-data` 볼륨에 저장됩니다. Docker 빌드와 브라우저 OAuth 왕복은 이 개발 환경에서 실행 검증하지 않았습니다. 가장 적은 설정으로 시작하는 지원 경로는 위의 네이티브 실행입니다.
-
-## MCP 실행
-
-```bash
-# stdio: 로컬 MCP 클라이언트가 이 프로세스를 시작
-uv run zero-mcp
-
-# HTTP: 자동 생성한 워크스페이스 토큰으로 클라이언트 인증
-uv run zero-mcp --transport streamable-http --host 127.0.0.1 --port 8001
-```
-
-HTTP 경로는 `/mcp`입니다. 클라이언트가 `Authorization: Bearer <API_AUTH_TOKEN>`을 전달해야 합니다. 워크스페이스의 정적 Bearer 인증입니다. OpenRouter 계정 연결과 MCP 서버 인증은 서로 다른 기능입니다. 정확한 공개 호스트 설정, 도구 목록과 빌더 연결 조건은 [MCP 설계](docs/mcp.md)를 확인하세요.
-
-## 테스트와 실제 데이터 평가
-
-```bash
+uv sync --frozen --extra dev --extra observability
 uv run --frozen ruff check .
 uv run --frozen pytest -q
 node --check src/zero_agent/web/app.js
 
-# 실제 원문·사람의 판단 라벨을 확보한 뒤에만 실행
-uv run python scripts/evaluate.py data/evaluation.jsonl --output artifacts/evaluation.json
+# 실제 원문과 사람의 판단 라벨을 확보한 뒤 실행
+uv run --frozen python scripts/evaluate.py data/evaluation.jsonl --output artifacts/evaluation.json
 ```
 
-검증 범위와 데이터 형식은 [검증 문서](docs/verification.md)에 정리합니다. 테스트 통과는 실제 수익, 외부 API 허용, 대회 배포 완료를 의미하지 않습니다.
+## 원격 운영과 Docker
 
-## 설계와 다음 작업
+`zero-mcp --transport streamable-http --host 127.0.0.1 --port 8001`의 경로는 `/mcp`입니다. 클라이언트는 워크스페이스 Bearer 인증을 지원해야 합니다. 이는 OAuth 인증 서버가 아니며, 클라이언트가 요구하는 인증 방식과 빌더 명세는 별도 확인합니다. 정확한 연결은 [MCP 설계](docs/mcp.md)를 참조하세요.
 
-- [자동 연결과 사용자가 필요한 단계](docs/automatic-setup.md)
-- [무료 모델의 선택·요금·한도 정책](docs/free-models.md)
-- [목표 실행·결과물·재개](docs/goal-execution.md)
-- [상세 아키텍처·공통 모델·API](docs/architecture.md)
-- [판단·금액 계산 규칙](docs/decision-rules.md)
-- [실제 데이터와 API 계약](docs/data-contracts.md)
-- [LLM·비용 최적화](docs/llm-costs.md)
-- [대회 공지·채점표 대응](docs/competition.md)
-- [검증 결과와 남은 작업](docs/verification.md)
+`docker compose up --build`로 웹을 실행하는 구성도 유지합니다. Docker bridge에서는 로컬 브라우저 자동 인증을 사용하지 않으므로 관리자 토큰 연결이 필요합니다. 본인 터미널의 `docker compose exec zero zero-agent access-token`으로 확인한 토큰은 공개하지 않습니다. Docker 빌드·운영은 이 개발 환경에서 실행 검증하지 않았습니다.
+
+## 공모전 상태와 다음 작업
+
+2026-12-02 공식 전용 페이지 기준 **AI Agent와 MCP 모두 출품 가능**하며, 최종 작품은 제공 빌더에 배포해야 합니다. 빌더는 **12월 4일 공개 예정**, 제출 마감은 **12월 11일 15:00 KST**입니다. 제공 양식 PDF·5분 이내 영상·빌더 운영 엔드포인트는 아직 완료하지 않았습니다. 참가 신청과 작품 제출은 별도 절차입니다. [공식 공지](https://arena.aifactory.space/bemyagent)
+
+현재 제출 목표는 **기존 AI에서 실제 경제활동 자료를 찾아 근거 있는 준비 결과를 남기는 MCP**입니다. 자동 수익 수령을 완성한 것으로 제출하지 않습니다. 기존 출품작 제한과 기존·개선 부분의 구분도 [대회 대응 문서](docs/competition.md)에 기록합니다.
+
+- [MCP 도구·클라이언트 연결](docs/mcp.md)
+- [호스트 문서 준비·검토 계약](docs/client-preparation.md)
+- [공통 아키텍처·데이터 계약](docs/architecture.md)
+- [목표 실행과 재개](docs/goal-execution.md)
+- [판단·금액 규칙](docs/decision-rules.md)
+- [검증 결과](docs/verification.md)
 - [개발 순서·완료 조건](docs/roadmap.md)
 - [공식 출처](docs/sources.md)
-
-2026-12-01 기준 빌더 공개 예정일은 12월 4일, 제출 마감은 12월 11일 15:00 한국 시간입니다. 빌더 명세는 공개 후 확인해야 하며, 이 저장소를 만들었다고 참가 신청이나 제출까지 완료되는 것은 아닙니다. 기존 출품작 재제출 제한이 있어 새 서비스로 작성했으며, 출품작 소스의 단순 복사·수정을 하지 않습니다. [공식 공고](https://aifactory.space/ko/competitions/9323)

@@ -1,18 +1,19 @@
 # 공식 출처와 데이터 검증 기준
 
-확인일: **2026-12-01 KST**. 이 목록은 문서 확인 기록이다. API 키를 사용한 실제 호출, 발주자의 보상 승인, 상품권 환급, 대회 빌더 배포 성공을 뜻하지 않는다.
+기존 출처 확인일: **2026-12-01 KST**, 공모전 전용 페이지와 MCP 구조는 **2026-12-02 KST** 재확인. 이 목록은 문서 확인 기록이다. API 키를 사용한 실제 호출, 발주자의 보상 승인, 상품권 환급, 대회 빌더 배포 성공을 뜻하지 않는다.
 
 ## 1. 조사한 1차 출처
 
 | ID | 출처 | 확인한 범위 | 프로젝트에서 사용할 때의 조건 |
 |---|---|---|---|
 | CONTEST-01 | [AIFactory Be My Agent 공지·규칙](https://aifactory.space/ko/competitions/9323) | 심사표, 제출물, 일정, 기존 출품작 제한 | 세부 내용은 [competition.md](competition.md). 변경 공지 재확인 |
-| CONTEST-02 | [대회 전용 페이지](https://arena.aifactory.space/bemyagent) | 공식 안내에서 연결된 주소. 본문 취득 실패 | 제안서 양식·빌더 세부 사양은 미확인 |
+| CONTEST-02 | [대회 전용 페이지](https://arena.aifactory.space/bemyagent) | 12/2 본문 확인: Agent·MCP 허용, 빌더 최종 배포, 필수 제출물·배점·일정 | 제안서 양식·빌더 세부 사양은 공개 후 별도 확인 |
 | GOV-01 | [행정안전부 대한민국 공공서비스(혜택) 정보](https://www.data.go.kr/data/15113968/openapi.do) | REST 데이터 메타정보, 목록·상세·지원조건 필드 | 발급받은 활용 키와 실제 응답으로 검증 |
 | GH-01 | [GitHub Search REST API](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests) | 검색 쿼리, 검색 제한, 불완전 결과 표시 | 이슈 내용은 작성자 주장. 유급 과업 여부·현재 상태 별도 검증 |
 | LG-01 | [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview) | 상태·노드·엣지 기반 orchestration, 결정적 단계와 LLM 단계 결합 | 설치한 버전의 API에 맞춰 구현·테스트 |
 | LF-01 | [Langfuse token & cost tracking](https://langfuse.com/docs/observability/features/token-and-cost-tracking) | 토큰 사용량과 단가 기반 비용 추적 | 사용량·모델·단가가 있어야 비용 계산 가능 |
 | MCP-01 | [MCP 서버 공식 가이드](https://modelcontextprotocol.io/docs/develop/build-server) | 도구·리소스·프롬프트, 클라이언트 연결, 전송 로그 주의 | 현재 설치 SDK와 클라이언트 조합 확인; 대회 호환 보장 아님 |
+| MCP-02 | [MCP 구조 개요](https://modelcontextprotocol.io/docs/learn/architecture) | 12/2 확인: 호스트가 AI 애플리케이션을 관리하고 서버는 도구·맥락 제공, 프로토콜이 모델 사용을 결정하지 않음 | 문서의 최신 규격과 저장소에 잠근 SDK의 지원 버전은 구분; 호스트·빌더 호환 별도 검증 |
 | KAKAO-01 | [카카오 전자금융거래 이용약관](https://billing-web.kakao.com/kbill/terms/finance) | 공식 정책 문서의 존재와 조항 | 개별 교환권 발행·구매 시점과 정책 적용 여부 확인 |
 | KAKAO-02 | [카카오톡 메시지 REST API](https://developers.kakao.com/docs/ko/kakaotalk-message/rest-api) | 메시지 API 문서 | 앱 설정·사용자 동의·권한·토큰 필요. 현재 발송 완료 아님 |
 | KAKAO-03 | [톡캘린더 REST API](https://developers.kakao.com/docs/ko/talkcalendar/rest-api) | 일정 API 문서 | 사용권한과 실제 등록 검증 필요. 로컬 ICS와 구분 |

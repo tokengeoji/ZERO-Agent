@@ -1,8 +1,4 @@
-"""Private, atomic storage for settings the agent can configure itself.
-
-Runtime paths and network binding are deliberately outside this contract. Values
-are never returned by public setup status endpoints.
-"""
+"""Private workspace connections for MCP HTTP; no model configuration or OAuth."""
 
 from __future__ import annotations
 
@@ -11,7 +7,6 @@ import os
 import secrets
 import stat
 import tempfile
-from decimal import Decimal
 from pathlib import Path
 
 from pydantic import SecretStr, ValidationError
@@ -20,8 +15,9 @@ from .config import Settings
 
 MANAGED_FILENAME = "managed-settings.json"
 MAX_SETTINGS_BYTES = 128 * 1024
-MANAGED_FIELDS = frozenset({
-    "api_auth_token", "gov24_api_key", "github_token", "github_bounty_repos",
+MANAGED_FIELDS = frozenset({"api_auth_token", "gov24_api_key", "github_token", "github_bounty_repos"})
+# Read old workspaces without reactivating or exposing the removed inference configuration.
+LEGACY_FIELDS = frozenset({
     "llm_provider", "llm_api_key", "llm_base_url", "llm_model_cheap", "llm_model_strong",
     "llm_cheap_input_usd_per_million", "llm_cheap_output_usd_per_million",
     "llm_strong_input_usd_per_million", "llm_strong_output_usd_per_million",
@@ -66,9 +62,9 @@ def _read(path: Path) -> dict:
         raise ManagedSettingsError("자동 설정 파일을 안전하게 읽을 수 없습니다.") from None
     if (not isinstance(data, dict) or set(data) != {"version", "values"}
             or type(data["version"]) is not int or data["version"] != 1
-            or not isinstance(data["values"], dict) or not set(data["values"]) <= MANAGED_FIELDS):
+            or not isinstance(data["values"], dict) or not set(data["values"]) <= MANAGED_FIELDS | LEGACY_FIELDS):
         raise ManagedSettingsError("자동 설정 파일이 지원하는 규격과 다릅니다.")
-    return data["values"]
+    return {key: value for key, value in data["values"].items() if key in MANAGED_FIELDS}
 
 
 def _validated(settings: Settings, values: dict) -> Settings:
@@ -81,18 +77,11 @@ def _validated(settings: Settings, values: dict) -> Settings:
 def _encode(value):
     if isinstance(value, SecretStr):
         return value.get_secret_value()
-    if isinstance(value, Decimal):
-        return str(value)
     return value
 
 
 def load_managed_settings(settings: Settings) -> Settings:
-    """Apply agent-managed connection values over initial .env values.
-
-    Explicit app host, port, paths, and observability settings remain untouched.
-    Existing .env-only installations work until the user selects a managed
-    provider. A saved connection then wins consistently across restarts.
-    """
+    """Load saved MCP/data credentials; obsolete model settings never enter the runtime."""
     return _validated(settings, _read(_path(settings)))
 
 
@@ -111,7 +100,8 @@ def save_managed_settings(settings: Settings, updates: dict) -> Settings:
         descriptor, temporary = tempfile.mkstemp(prefix=".settings-", suffix=".tmp", dir=path.parent)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                os.fchmod(handle.fileno(), 0o600)
+                if os.name == "posix":
+                    os.fchmod(handle.fileno(), 0o600)
                 handle.write(encoded)
                 handle.flush()
                 os.fsync(handle.fileno())

@@ -20,7 +20,6 @@ from .config import Settings
 from .connectors.github import GithubBountyConnector
 from .connectors.gov24 import Gov24Connector
 from .engine import Planner
-from .llm import LlmService
 from .models import Opportunity, RunRequest, StrictModel, utcnow
 from .store import Store
 
@@ -32,7 +31,6 @@ class GoalRequest(StrictModel):
     intent: Literal["income_preparation"] = "income_preparation"
     keyword: str = Field(default="", max_length=100)
     max_items: int = Field(default=3, ge=1, le=5)
-    include_llm: bool = True
     include_gov24: bool = True
     assist_mode: Literal["checklist", "draft"] = "draft"
     idempotency_key: str = Field(default_factory=lambda: uuid4().hex, min_length=8, max_length=100)
@@ -49,16 +47,11 @@ def _step(step_id: str, title: str, *, optional: bool = False, retry_safe: bool 
 
 
 class GoalService:
-    """One local-user queue. Safe steps resume; uncertain LLM attempts do not."""
+    """One local-user MCP queue for read APIs and reproducible local artifacts."""
 
-    def __init__(self, settings: Settings, store: Store, *, setup=None,
-                 github=None, gov24=None, llm=None):
+    def __init__(self, settings: Settings, store: Store, *, github=None, gov24=None):
         self.settings, self.store = settings, store
-        if setup is None:
-            from .setup import SetupManager
-            setup = SetupManager(settings, store)
-        self.setup = setup
-        self.github, self.gov24, self.llm = github, gov24, llm
+        self.github, self.gov24 = github, gov24
         with self.store.connect() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS goal_executions (
@@ -95,9 +88,8 @@ class GoalService:
                 return json.loads(previous["payload"]), False
             goal = {
                 "id": uuid4().hex, "request": request.model_dump(mode="json"), "status": "queued",
-                "created_at": now, "updated_at": now, "scope": "income_preparation",
+                "created_at": now, "updated_at": now, "scope": "income_preparation", "workflow_version": 2,
                 "steps": [
-                    _step("setup", "무료 모델과 실행 환경 준비", optional=not request.include_llm),
                     _step("discover_github", "공개 GitHub 과업 탐색"),
                     _step("discover_gov24", "정부24 혜택 탐색", optional=True),
                     _step("plan", "공통 근거·자본·시간 조건 평가"),
@@ -176,16 +168,17 @@ class GoalService:
         return await self._execute(goal["id"], resume=False)
 
     async def resume(self, goal_id: str) -> dict:
+        goal = self.get(goal_id)
+        if goal is None:
+            raise KeyError("목표 실행 기록을 찾을 수 없습니다.")
+        if "include_llm" in goal.get("request", {}):
+            raise ValueError("이전 서버 모델 실행 기록은 조회만 가능합니다. MCP 전용 목표를 새로 실행하세요.")
         return await self._execute(goal_id, resume=True)
 
     def _reset_pending(self, goal: dict) -> None:
         for step in goal["steps"]:
-            if step["status"] in {"failed", "waiting_user", "running"}:
-                if step["retry_safe"]:
-                    step["status"] = "queued"
-                elif step["status"] == "running":
-                    step.update(status="waiting_user", message="이전 모델 호출의 완료 여부를 확인할 수 없습니다. 중복 호출하지 않았습니다.",
-                                receipt={"reason": "interrupted_model_call", "automatic_retry": False})
+            if step["status"] in {"failed", "waiting_user", "running"} and step["retry_safe"]:
+                step["status"] = "queued"
 
     async def _execute(self, goal_id: str, *, resume: bool) -> dict:
         goal, token = self._claim(goal_id)
@@ -195,15 +188,14 @@ class GoalService:
         try:
             if resume:
                 self._reset_pending(goal)
-            await self._setup(goal, token, request)
             await self._discover(goal, token, request, "github")
             await self._discover(goal, token, request, "gov24")
             self._plan(goal, token, request)
-            await self._prepare(goal, token, request)
-            self._summarize(goal, request)
+            self._prepare(goal, token)
+            self._summarize(goal)
             self._checkpoint(goal, token)
         except Exception:
-            # Internal/provider exception text can contain keys or request bodies.
+            # Adapter exception text can contain keys or request bodies.
             goal["status"] = "failed"
             goal["next_action"] = {"id": "resume_goal", "label": "저장된 단계부터 다시 진행", "goal_id": goal_id}
             goal["message"] = "실행 중 오류가 발생했습니다. 완료한 결과를 보존했으며 원문 오류와 인증정보는 기록하지 않았습니다."
@@ -211,74 +203,6 @@ class GoalService:
         finally:
             self._release(goal_id, token)
         return self.get(goal_id)
-
-    async def _setup(self, goal: dict, token: str, request: GoalRequest) -> None:
-        step = self._find_step(goal, "setup")
-        if not self._start(goal, step, token):
-            self.settings = self.setup.settings
-            self._refresh_clients()
-            if request.include_llm:
-                self._validate_free_dispatch(goal, token)
-            return
-        if not request.include_llm:
-            goal["llm_ready"] = False
-            self._finish(goal, step, token, "skipped", "AI 문서 생성을 선택하지 않아 모델 연결을 생략했습니다.")
-            return
-        try:
-            result = await self.setup.prepare("auto")
-            self.settings = self.setup.settings
-            self._refresh_clients()
-            receipt = {key: result.get(key) for key in ["status", "llm_ready", "provider", "models", "checked_at", "next_action"]}
-            goal["setup_receipt"] = receipt
-            goal["llm_ready"] = result.get("llm_ready") is True and self._free_configuration()
-            receipt["llm_ready"] = goal["llm_ready"]
-            if result.get("llm_ready") is True and not goal["llm_ready"]:
-                receipt["next_action"] = {"id": "choose_free_provider", "label": "무료 전용 모델 연결"}
-            status = "succeeded" if goal["llm_ready"] else "waiting_user" if result.get("status") != "error" else "failed"
-            message = "무료 모델의 실제 연결 검사를 완료했습니다." if goal["llm_ready"] else "모델 연결 대기 중에도 공개 탐색과 로컬 문서 준비를 진행합니다."
-            self._finish(goal, step, token, status, message, receipt)
-        except Exception:
-            goal["llm_ready"] = False
-            self._finish(goal, step, token, "failed", "무료 모델 준비를 확인하지 못했습니다. 공개 탐색과 로컬 문서는 계속 준비합니다.")
-
-    def _free_configuration(self) -> bool:
-        return self.settings.llm_provider in {"openrouter_free", "ollama"} and all(
-            getattr(self.settings, f"llm_{tier}_{direction}_usd_per_million") == 0
-            for tier in ("cheap", "strong") for direction in ("input", "output")
-        )
-
-    def _validate_free_dispatch(self, goal: dict, token: str) -> bool:
-        """A saved ready flag never authorizes inference under changed settings."""
-        self.settings = self.setup.settings
-        self._refresh_clients()
-        if self._free_configuration():
-            return True
-        setup_step = self._find_step(goal, "setup")
-        if goal.get("llm_ready") or setup_step["status"] == "succeeded":
-            goal["llm_ready"] = False
-            next_action = {"id": "choose_free_provider", "label": "무료 전용 모델 다시 연결"}
-            receipt = {**goal.get("setup_receipt", {}), "status": "waiting_user", "llm_ready": False,
-                       "provider": self.settings.llm_provider,
-                       "models": {"cheap": self.settings.llm_model_cheap, "strong": self.settings.llm_model_strong},
-                       "checked_at": utcnow().isoformat(), "next_action": next_action,
-                       "reason": "current_configuration_is_not_free_only"}
-            goal["setup_receipt"], goal["next_action"] = receipt, next_action
-            self._finish(goal, setup_step, token, "waiting_user",
-                         "현재 모델 설정이 무료 전용 조건과 달라 호출을 멈췄습니다. 무료 모델을 다시 연결하세요.", receipt)
-        else:
-            goal["llm_ready"] = False
-        return False
-
-    def _refresh_clients(self) -> None:
-        # Preserve injected transports while applying the credentials/models selected by setup.
-        # Pure test doubles keep their own interfaces; real adapters are reconstructed.
-        if isinstance(self.llm, LlmService):
-            self.llm = LlmService(self.settings, self.store, client=self.llm.client)
-        if isinstance(self.github, GithubBountyConnector):
-            self.github = GithubBountyConnector(self.settings.github_token.get_secret_value(),
-                                                self.settings.bounty_repos, client=self.github._client)
-        if isinstance(self.gov24, Gov24Connector):
-            self.gov24 = Gov24Connector(self.settings.gov24_api_key.get_secret_value(), client=self.gov24._client)
 
     async def _discover(self, goal: dict, token: str, request: GoalRequest, source: str) -> None:
         step = self._find_step(goal, "discover_" + source)
@@ -329,15 +253,13 @@ class GoalService:
         indexed = {item.id: item for item in opportunities}
         for item in selected:
             opportunity = indexed[item.opportunity_id]
-            for kind in ["checklist", "calendar", "llm"]:
+            for kind in ["checklist", "calendar"]:
                 if kind == "calendar" and opportunity.deadline is None:
-                    continue
-                if kind == "llm" and not request.include_llm:
                     continue
                 step_id = f"{kind}:{opportunity.id}"
                 if not any(existing["id"] == step_id for existing in goal["steps"]):
-                    label = {"checklist": "준비 문서 생성", "calendar": "마감 일정 생성", "llm": "AI 문서 생성·검토"}[kind]
-                    goal["steps"].append(_step(step_id, label + " · " + opportunity.title, retry_safe=kind != "llm"))
+                    label = {"checklist": "준비 문서 생성", "calendar": "마감 일정 생성"}[kind]
+                    goal["steps"].append(_step(step_id, label + " · " + opportunity.title))
         receipt = {"plan_id": result.id, "input_count": len(opportunities), "selected_count": len(selected),
                    "decisions": [{"opportunity_id": item.opportunity_id, "decision": item.decision,
                                   "estimated_net_krw": str(item.estimated_net_krw) if item.estimated_net_krw is not None else None}
@@ -363,7 +285,7 @@ class GoalService:
             goal["artifacts"].append(reference)
         return artifact
 
-    async def _prepare(self, goal: dict, token: str, request: GoalRequest) -> None:
+    def _prepare(self, goal: dict, token: str) -> None:
         for step in goal["steps"]:
             if ":" not in step["id"] or not self._start(goal, step, token):
                 continue
@@ -373,34 +295,6 @@ class GoalService:
                 self._finish(goal, step, token, "failed", "준비할 원문이 더 이상 저장되어 있지 않습니다.")
                 continue
             opportunity = Opportunity.model_validate(data)
-            if kind == "llm":
-                free_configuration = self._validate_free_dispatch(goal, token)
-                if not free_configuration or not goal.get("llm_ready"):
-                    # No provider call was attempted; it is safe to resume after login.
-                    step["retry_safe"] = True
-                    self._finish(goal, step, token, "waiting_user", "무료 모델 연결을 마치면 이 자료의 AI 문서 준비를 이어갑니다.",
-                                 {"reason": "provider_not_ready", "model_call_attempted": False})
-                    continue
-                step["retry_safe"] = False
-                self._checkpoint(goal, token)
-                try:
-                    result = await (self.llm or LlmService(self.settings, self.store)).assist(opportunity, request.assist_mode)
-                except Exception:
-                    self._finish(goal, step, token, "waiting_user", "모델 호출 결과를 확인하지 못했습니다. 중복 호출하지 않았습니다.",
-                                 {"reason": "model_result_unknown", "model_call_attempted": None, "automatic_retry": False})
-                    continue
-                artifact = self._artifact(goal, opportunity, "assistance", result)
-                status = "succeeded" if result.get("status") == "completed" else "waiting_user"
-                # Only an explicit, ledger-backed no-attempt signal permits another attempt.
-                # An empty calls list does not distinguish a timeout from a preflight rejection.
-                step["retry_safe"] = (result.get("model_call_attempted") is False
-                                      and result.get("status") in {"not_configured", "budget_exceeded", "error"})
-                receipt = {"artifact_id": artifact["id"], "provider_status": result.get("status"),
-                           "cache_hit": result.get("cache_hit", False), "run_id": result.get("run_id"),
-                           "model_call_attempted": result.get("model_call_attempted"),
-                           "automatic_retry": step["retry_safe"]}
-                self._finish(goal, step, token, status, result.get("message", "AI 문서 결과를 확인하세요."), receipt)
-                continue
             try:
                 content = checklist(opportunity) if kind == "checklist" else deadline_calendar(opportunity)
                 artifact = self._artifact(goal, opportunity, kind, {"status": "prepared", "content": content,
@@ -411,13 +305,12 @@ class GoalService:
             except ValueError:
                 self._finish(goal, step, token, "waiting_user", "원문에서 확인한 조건이 부족하여 결과물을 만들지 않았습니다.")
 
-    def _summarize(self, goal: dict, request: GoalRequest) -> None:
+    def _summarize(self, goal: dict) -> None:
         artifacts = goal["artifacts"]
         prepared = {item["opportunity_id"] for item in artifacts if item["kind"] == "checklist"}
         goal["summary"] = {
             "discovered_count": len(goal["discovered_ids"]), "prepared_opportunities": len(prepared),
-            "artifact_count": len(artifacts), "ai_documents_completed": sum(
-                item["kind"] == "assistance" and item["status"] == "completed" for item in artifacts),
+            "artifact_count": len(artifacts), "host_documents_completion": "tracked_by_client",
             "submitted_count": 0, "realized_income_krw": None,
             "scope": "저장된 준비 문서와 실행 기록이며 외부 신청·납품·수령 결과가 아닙니다.",
         }
@@ -425,18 +318,10 @@ class GoalService:
                         and step["status"] not in {"succeeded", "skipped"}]
         goal["status"] = "waiting_user" if core_pending else "completed"
         goal["message"] = f"{len(prepared)}건의 준비 자료를 만들었습니다. 외부 제출은 수행하지 않았습니다."
-        if request.include_llm and not goal.get("llm_ready"):
-            goal["next_action"] = (goal.get("setup_receipt", {}).get("next_action")
-                                   or {"id": "prepare_setup", "label": "무료 모델 연결 이어가기"})
-        elif any(step["status"] == "failed" and step["retry_safe"] for step in core_pending):
+        if any(step["status"] == "failed" and step["retry_safe"] for step in core_pending):
             goal["next_action"] = {"id": "resume_goal", "label": "실패한 조회부터 다시 진행", "goal_id": goal["id"]}
         elif not prepared:
             goal["next_action"] = {"id": "add_source", "label": "검색어를 바꾸거나 실제 공고 추가"}
-        elif any(step["id"].startswith("llm:") and step["status"] == "waiting_user" and step["retry_safe"]
-                 for step in core_pending):
-            goal["next_action"] = {"id": "resume_goal", "label": "연결·호출 한도 확인 후 남은 작업 이어가기", "goal_id": goal["id"]}
-        elif any(step["id"].startswith("llm:") and step["status"] == "waiting_user" for step in core_pending):
-            goal["next_action"] = {"id": "review_artifacts", "label": "생성 결과와 호출 기록 확인", "goal_id": goal["id"]}
         else:
             goal["next_action"] = {"id": "review_evidence", "label": "준비된 자료의 자격·보상 조건 확인",
                                    "opportunity_id": goal["selected_ids"][0] if goal["selected_ids"] else None}

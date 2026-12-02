@@ -1,7 +1,7 @@
 """Isolated synthetic fixtures: storage/budget behavior, not financial results."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from threading import Barrier
 
@@ -38,6 +38,20 @@ def test_empty_database_contains_no_fabricated_opportunities_or_payouts(store):
     costs = store.cost_summary()
     assert costs["call_count"] == 0
     assert Decimal(costs["measured_cost_krw"]) == 0
+
+
+def test_daily_ledger_uses_kst_midnight_without_system_timezone_database(store, monkeypatch):
+    clock = datetime(2026, 12, 1, 14, 59, 59, tzinfo=timezone.utc)
+    monkeypatch.setattr("zero_agent.store.utcnow", lambda: clock)
+    store.reserve("old-day", "test-model", Decimal("12"), Decimal("20"), Decimal("20"))
+    assert store.cost_summary()["daily_committed_krw"] == "12"
+    clock += timedelta(seconds=1)
+    assert store.cost_summary()["daily_committed_krw"] == "0"
+    store.reserve("new-day", "test-model", Decimal("15"), Decimal("20"), Decimal("20"))
+    summary = store.cost_summary()
+    assert summary["daily_committed_krw"] == "15"
+    assert summary["unresolved_reservations_krw"] == "27"
+    assert {row["day_kst"] for row in summary["recent_calls"]} == {"2026-12-01", "2026-12-02"}
 
 
 def test_source_identity_upsert_does_not_create_duplicate(store):

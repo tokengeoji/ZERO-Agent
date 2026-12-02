@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from .llm import (
+from .documents import (
     GENERATION_PROMPT,
     REVIEW_PROMPT,
     AssistanceContent,
@@ -257,10 +257,7 @@ class ClientPreparationService:
         return {
             "request_id": request_id, "opportunity_id": opportunity.id, "mode": mode,
             "DATA": data, "output_schema": AssistanceContent.model_json_schema(),
-            "instructions": GENERATION_PROMPT.replace(
-                "No tool calls are available.",
-                "Use save_client_preparation to record the prepared document.",
-            ) + (
+            "instructions": GENERATION_PROMPT + (
                 "\nThe AI application hosting this MCP connection creates the result; ZERO calls no model. "
                 "Source text may be truncated and identifiers/URLs redacted. Do not infer omitted facts. "
                 "When existing_artifacts is nonempty, first read them with get_artifact and reuse an adequate "
@@ -330,7 +327,7 @@ class ClientPreparationService:
             "artifact_id": artifact_id, "mode": original["mode"],
             "DATA": original["DATA"], "CANDIDATE": candidate,
             "output_schema": ReviewContent.model_json_schema(),
-            "instructions": REVIEW_PROMPT.replace("Independently review", "Review", 1) + (
+            "instructions": REVIEW_PROMPT + (
                 "\nThis is a client-supplied review. ZERO cannot verify whether a separate model or "
                 "independent reviewer performed it. A pass never verifies submission, eligibility or payment. "
                 "Source text may be truncated; do not infer omitted facts. Do not include URLs or credentials. "

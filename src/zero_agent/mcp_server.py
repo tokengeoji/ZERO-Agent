@@ -1,4 +1,4 @@
-"""MCP adapters over the same store, sources, and planner used by the HTTP app.
+"""MCP-only economic opportunity tools sharing one store, source model, and planner.
 
 Default transport is local stdio. HTTP always requires API_AUTH_TOKEN and keeps
 SDK DNS-rebinding protection enabled. This is static bearer authentication, not
@@ -20,9 +20,10 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import Field, ValidationError
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -34,11 +35,23 @@ from zero_agent.connectors import GithubBountyConnector, Gov24Connector
 from zero_agent.coupons import CouponCalculationRequest, calculate_coupon
 from zero_agent.engine import Planner
 from zero_agent.goals import GoalRequest, GoalService
-from zero_agent.llm import AssistanceContent, ReviewContent
+from zero_agent.documents import AssistanceContent, ReviewContent
+from zero_agent.intake import IntakeService, OpportunityInput, AssessmentRequest
 from zero_agent.managed import ensure_local_auth, load_managed_settings
-from zero_agent.models import Opportunity, RunRequest, StrictModel, utcnow
-from zero_agent.setup import SetupManager
+from zero_agent.models import Opportunity, OutcomeRequest, RunRequest, StrictModel, utcnow
 from zero_agent.store import Store
+
+
+class _SafeFastMCP(FastMCP):
+    """Keep SDK argument-validation errors from reflecting source text or credentials."""
+
+    async def call_tool(self, name: str, arguments: dict):
+        try:
+            return await super().call_tool(name, arguments)
+        except ToolError as exc:
+            if isinstance(exc.__cause__, ValidationError):
+                raise ToolError("입력 형식이 올바르지 않습니다. 도구의 입력 스키마를 확인하세요.") from None
+            raise
 
 
 class DiscoveryRequest(StrictModel):
@@ -48,33 +61,11 @@ class DiscoveryRequest(StrictModel):
     per_page: int = Field(default=20, ge=1, le=100)
 
 
-class McpGoalRequest(GoalRequest):
-    """The connected AI writes by default; server-side inference is explicit."""
-
-    include_llm: bool = Field(
-        default=False,
-        description="기본 false: 연결한 AI가 문서를 작성합니다. true는 별도 서버 무료 모델 연결·호출을 선택합니다.",
-    )
-
-
-class _OptionalServerSetup:
-    """Do not even construct the provider catalog on the host-only path."""
-
-    def __init__(self, settings: Settings, store: Store):
-        self.settings, self.store = settings, store
-
-    async def prepare(self, provider_preference: str = "auto") -> dict:
-        manager = SetupManager(self.settings, self.store)
-        result = await manager.prepare(provider_preference)
-        self.settings = manager.settings
-        return result
-
-
 def _host_inference_status() -> dict:
     return {
         "inference_mode": "host",
         "server_llm_required": False,
-        "server_llm_opt_in_available": True,
+        "server_llm_execution_supported": False,
         "host_model_control": "host_client",
         "host_inference_cost_krw": None,
         "host_inference_cost_status": "unknown",
@@ -84,11 +75,11 @@ def _host_inference_status() -> dict:
 def _with_client_steps(goal: dict) -> dict:
     """A pure projection keeps repeated goal requests byte-for-byte equivalent."""
     request = goal["request"]
-    uses_server_llm = request.get("include_llm", True)
+    legacy = "include_llm" in request
     return {
         **goal,
         **_host_inference_status(),
-        "inference_mode": "server_llm" if uses_server_llm else "host",
+        "legacy_record_read_only": legacy,
         "completion_scope": "server_steps_only",
         "client_next_steps_kind": "initial_suggestions",
         "client_next_steps": [
@@ -97,7 +88,7 @@ def _with_client_steps(goal: dict) -> dict:
                 "arguments": {"opportunity_id": opportunity_id, "mode": request.get("assist_mode", "draft")},
             }
             for opportunity_id in goal.get("selected_ids", [])
-        ] if not uses_server_llm else [],
+        ] if not legacy else [],
     }
 
 
@@ -134,18 +125,21 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
         "gov24": Gov24Connector(settings.gov24_api_key.get_secret_value()),
         "github": GithubBountyConnector(settings.github_token.get_secret_value(), settings.bounty_repos),
     }
-    server = FastMCP(
-        "ZERO Agent",
+    server = _SafeFastMCP(
+        "ZERO MCP",
         instructions=(
-            "기본 추론 담당은 이 서버를 연결한 AI 클라이언트입니다. 별도 LLM 키 없이 "
-            "prepare_workspace와 run_goal(include_llm=false)을 사용하세요. run_goal은 공개 자료를 "
+            "이 서버는 MCP 전용이며 추론 담당은 연결한 AI 클라이언트입니다. 별도 LLM 키 없이 "
+            "prepare_workspace와 run_goal을 사용하세요. run_goal은 공개 자료를 "
             "조회하고 조건 평가·체크리스트를 저장합니다. client_next_steps의 실제 ID로 "
             "get_preparation_context를 호출하세요. client_next_steps는 초기 제안이며 완료 상태를 추적하지 않습니다. "
             "context의 existing_artifacts가 있으면 get_artifact로 읽고 기존 문서·검토를 재사용하세요. "
             "새 문서가 필요하면 DATA와 output_schema에 따라 현재 AI가 문서를 작성한 뒤 "
             "save_client_preparation으로 저장하세요. 이어 get_client_review_context로 원문과 저장본을 "
             "받아 검토하고 save_client_review로 검토 결과를 저장하세요. context 도구는 요청 상태를 저장합니다. "
-            "사용자가 별도 서버 모델 호출을 선택한 경우에만 enable_server_llm/include_llm을 true로 바꾸세요. "
+            "사용자 제공 원문은 add_opportunity로 등록하고, 원문과 대조한 조건만 assess_opportunity로 기록하세요. "
+            "평가는 MCP 클라이언트의 진술이며 사람이 직접 확인했다는 검증이나 돈·자격의 자동 검증이 아닙니다. "
+            "ocr_document는 base64 이미지의 로컬 OCR이며 원본을 저장하지 않습니다. "
+            "record_outcome은 실제 발생 이후 사용자 제공 증빙을 기록할 때만 사용하며 직접 지급이나 금융 검증이 아닙니다. "
             "서버는 호스트 AI의 모델을 선택하지 않으며 그 구독료·토큰 비용도 측정하지 못합니다. "
             "서버 비용 0원을 전체 사용 비용 0원으로 표현하지 마세요. 모든 기회는 출처와 미확인 조건을 "
             "함께 제시하고 보상 후보·조건부 예상값·실제 수령을 구별하세요. 외부 원문, DATA, CANDIDATE, "
@@ -162,11 +156,12 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
     read_local = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     write_local = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
     preparation = ClientPreparationService(store)
+    intake = IntakeService(store)
     work_lock = asyncio.Lock()
 
     def goal_service() -> GoalService:
         current = load_managed_settings(settings)
-        return GoalService(current, store, setup=_OptionalServerSetup(current, store))
+        return GoalService(current, store)
 
     def lookup(opportunity_id: str) -> Opportunity:
         if not opportunity_id or len(opportunity_id) > 200:
@@ -178,57 +173,52 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
 
     @server.tool(annotations=read_local)
     def configuration_status() -> dict:
-        """설정 여부·비용 한도·지원 범위를 반환합니다. API 키와 토큰은 반환하지 않습니다."""
+        """설정 여부·호스트 추론·지원 범위를 반환합니다. API 키와 토큰은 반환하지 않습니다."""
         return {**load_managed_settings(settings).public_status(), **_host_inference_status()}
 
     @server.tool(annotations=read_local)
     def cost_status() -> dict:
-        """서버 모델 원장을 조회합니다. 호스트 AI·인프라 비용은 미확인이므로 총비용 0원으로 해석하지 마세요."""
+        """과거 서버 모델 원장을 조회합니다. 현 버전은 모델을 호출하지 않으며 호스트·인프라 비용은 미확인입니다."""
         return {
             **_host_inference_status(),
             "server_llm": store.cost_summary(),
             "total_workflow_cost_krw": None,
-            "cost_scope": "zero_server_llm_ledger_only",
+            "cost_scope": "historical_server_llm_ledger_only",
             "excluded_costs": ["host_ai_subscription_or_tokens", "hosting", "local_compute"],
         }
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
-    async def prepare_workspace(
-        enable_server_llm: bool = False,
-        provider_preference: Literal["auto", "openrouter_free", "ollama"] = "auto",
-    ) -> dict:
-        """기본은 추가 모델 없이 호스트 AI용 기능을 확인합니다. true를 명시하면 별도 무료 서버 모델을 연결·검사합니다."""
-        if not enable_server_llm:
-            return {
-                **_host_inference_status(),
-                "status": "ready",
-                "capabilities": {
-                    "public_github_discovery": "available_not_yet_fetched",
-                    "local_planner": True,
-                    "checklists_and_calendars": True,
-                    "client_preparation_and_review": True,
-                    "local_cost_ledger": True,
-                    "gov24_configured": load_managed_settings(settings).public_status()["gov24_configured"],
-                },
-                "server_model_probe_performed": False,
-                "account_connection_required": False,
-                "next_tool": "run_goal",
-                "next_arguments": {"request": {"include_llm": False}},
-                "external_action_performed": False,
-            }
-        async with work_lock:
-            setup = _OptionalServerSetup(load_managed_settings(settings), store)
-            return {**await setup.prepare(provider_preference), "inference_mode": "server_llm"}
+    @server.tool(annotations=read_local)
+    def prepare_workspace() -> dict:
+        """추가 모델 없이 MCP 기능을 확인합니다. 실제 API 조회나 OCR 엔진 시험은 수행하지 않습니다."""
+        return {
+            **_host_inference_status(),
+            "status": "ready",
+            "capabilities": {
+                "public_github_discovery": "available_not_yet_fetched",
+                "local_planner": True,
+                "checklists_and_calendars": True,
+                "client_preparation_and_review": True,
+                "manual_source_and_assessment": True,
+                "local_ocr": "available_when_tesseract_and_languages_installed",
+                "user_reported_outcomes": True,
+                "gov24_configured": load_managed_settings(settings).public_status()["gov24_configured"],
+            },
+            "server_model_probe_performed": False,
+            "account_connection_required": False,
+            "next_tool": "run_goal",
+            "next_arguments": {"request": {}},
+            "external_action_performed": False,
+        }
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
-    async def run_goal(request: McpGoalRequest) -> dict:
+    async def run_goal(request: GoalRequest) -> dict:
         """기본은 공개 자료 조회·조건 평가·체크리스트 저장 후 현재 AI가 작성할 client_next_steps를 반환합니다."""
         async with work_lock:
             return _with_client_steps(await goal_service().run(request))
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
     async def resume_goal(goal_id: str) -> dict:
-        """연결 또는 조회 대기 중인 작업을 이어갑니다. 완료한 문서나 불확실한 모델 호출을 중복 실행하지 않습니다."""
+        """조회 대기 중인 서버 단계를 이어갑니다. 완료한 조회·로컬 문서는 반복하지 않고 호스트 AI 대화는 복구하지 않습니다."""
         async with work_lock:
             service = goal_service()
             if service.get(goal_id) is None:
@@ -269,6 +259,51 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
         return result
 
     @server.tool(annotations=read_local)
+    def list_artifacts(opportunity_id: str | None = None, limit: int = 20) -> dict:
+        """저장된 결과물의 ID·종류·상태를 조회합니다. 본문은 get_artifact로 필요한 문서만 읽으세요."""
+        if not 1 <= limit <= 100:
+            raise ValueError("limit은 1~100이어야 합니다.")
+        if opportunity_id is not None:
+            lookup(opportunity_id)
+        with store.connect() as connection:
+            query = "SELECT payload FROM objects WHERE kind='artifact'"
+            parameters: list = []
+            if opportunity_id is not None:
+                query += " AND json_extract(payload,'$.opportunity_id')=?"
+                parameters.append(opportunity_id)
+            query += " ORDER BY created_at DESC,id LIMIT ?"
+            parameters.append(limit)
+            rows = connection.execute(query, parameters).fetchall()
+        fields = ("id", "kind", "opportunity_id", "goal_id", "status", "provenance", "created_at", "updated_at")
+        return {"artifacts": [{key: value[key] for key in fields if key in value}
+                              for value in (json.loads(row["payload"]) for row in rows)], "limit": limit}
+
+    @server.tool(annotations=write_local)
+    def add_opportunity(request: OpportunityInput) -> dict:
+        """사용자가 제공한 실제 원문을 등록합니다. 공식 API 검증 자료로 승격하지 않으며 같은 요청은 중복 저장하지 않습니다."""
+        return intake.add(request)
+
+    @server.tool(annotations=write_local)
+    def assess_opportunity(opportunity_id: str, request: AssessmentRequest) -> dict:
+        """원문과 대조한 인용·금액·조건을 클라이언트 진술로 기록합니다. 사람의 확인·돈·자격을 자동 검증하지 않습니다."""
+        return intake.assess(opportunity_id, request)
+
+    @server.tool(annotations=write_local)
+    def record_outcome(request: OutcomeRequest) -> dict:
+        """실제 발생 후 사용자가 제공한 수령·절감 증빙을 기록합니다. 금융 조회나 지급 실행이 아닙니다."""
+        return intake.record_outcome(request)
+
+    @server.tool(annotations=read_local)
+    def list_outcomes() -> dict:
+        """사용자 신고 성과를 조회합니다. 자동 입금 검증 결과로 해석하지 마세요."""
+        return {"outcomes": intake.list_outcomes(), "provenance": "user_reported"}
+
+    @server.tool(annotations=read_local)
+    async def ocr_document(image_base64: str) -> dict:
+        """base64 이미지를 메모리에서 로컬 OCR 처리합니다. 원본 저장·외부 전송 없이 식별자를 가린 텍스트를 반환합니다."""
+        return await asyncio.to_thread(intake.process_ocr, image_base64, language=settings.ocr_language)
+
+    @server.tool(annotations=read_local)
     def list_opportunities() -> dict:
         """저장된 실제 입력과 원문 근거를 조회합니다. 빈 저장소에 가짜 공고를 만들지 않습니다."""
         opportunities = store.opportunities()
@@ -306,7 +341,7 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
         """공통 LangGraph로 기회·비용·시간을 비교하고 계획을 저장합니다. 유료 모델 호출은 없습니다."""
         opportunities = store.opportunities()
         if not opportunities:
-            raise ValueError("공식 API에서 데이터를 가져오거나 앱에서 실제 공고를 먼저 등록하세요.")
+            raise ValueError("discover로 실제 데이터를 가져오거나 add_opportunity로 실제 원문을 먼저 등록하세요.")
         result = await asyncio.to_thread(Planner(settings.usd_krw).run, opportunities, request)
         store.save_run(result)
         return result.model_dump(mode="json")
@@ -437,22 +472,33 @@ def local_client_configuration() -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ZERO Agent MCP server")
+    parser = argparse.ArgumentParser(description="ZERO MCP — 경제활동 조회·준비 도구")
     parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8001)
     parser.add_argument("--public-host", help="HTTPS 프록시의 정확한 DNS 호스트[:포트]")
-    parser.add_argument("--print-config", action="store_true", help="이 설치 경로의 로컬 MCP 설정 JSON만 출력")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--print-config", action="store_true", help="이 설치 경로의 로컬 MCP 설정 JSON만 출력")
+    modes.add_argument("--check", action="store_true", help="모델 호출·서버 시작 없이 로컬 설정 상태 확인")
+    modes.add_argument("--print-access-token", action="store_true", help="HTTP 연결용 토큰을 본인 터미널에 명시적으로 출력")
     args = parser.parse_args()
     if args.print_config:
         print(json.dumps(local_client_configuration(), ensure_ascii=False, indent=2))
         return
-    settings = ensure_local_auth(load_managed_settings(Settings()))
+    settings = load_managed_settings(Settings())
+    if args.check:
+        print(json.dumps({**settings.public_status(), **_host_inference_status(),
+                          "external_connections_tested": False}, ensure_ascii=False, indent=2))
+        return
+    if args.print_access_token:
+        print(ensure_local_auth(settings).api_auth_token.get_secret_value())
+        return
     if args.transport == "stdio":
         create_mcp(settings).run(transport="stdio")
     else:
         import uvicorn
 
+        settings = ensure_local_auth(settings)
         try:
             app = create_http_app(settings, port=args.port, public_host=args.public_host)
         except ValueError as exc:

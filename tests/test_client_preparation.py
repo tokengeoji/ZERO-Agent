@@ -15,7 +15,7 @@ from zero_agent.client_preparation import (
     MAX_DATA_BYTES,
     ClientPreparationService,
 )
-from zero_agent.llm import AssistanceContent, LlmService, ReviewContent
+from zero_agent.documents import AssistanceContent, ReviewContent
 from zero_agent.models import Evidence, Opportunity
 from zero_agent.store import Store
 
@@ -75,7 +75,6 @@ def test_entire_host_flow_needs_no_keys_and_never_calls_network_or_model(
 
     monkeypatch.setattr(httpx.Client, "request", forbidden)
     monkeypatch.setattr(httpx.AsyncClient, "request", forbidden)
-    monkeypatch.setattr(LlmService, "assist", forbidden)
     original = store.get("opportunity", opportunity.id)
     request, artifact = saved(service, opportunity)
     context = service.review_context(artifact["id"])

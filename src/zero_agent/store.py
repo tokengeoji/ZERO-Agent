@@ -4,13 +4,16 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from .models import Opportunity, OutcomeRequest, RunResult, utcnow
+
+# The ledger's current-day contract is KST (UTC+09:00). Do not depend on an
+# operating-system IANA database, which is absent in a default Windows install.
+KST = timezone(timedelta(hours=9), name="KST")
 
 
 class BudgetExceeded(ValueError):
@@ -129,7 +132,7 @@ class Store:
                 raise ValueError("Request limits must be positive integers")
         cost_id = uuid4().hex
         now = utcnow()
-        day = now.astimezone(ZoneInfo("Asia/Seoul")).date().isoformat()
+        day = now.astimezone(KST).date().isoformat()
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             daily_rows = conn.execute("SELECT * FROM costs WHERE day_kst=?", (day,)).fetchall()
@@ -171,7 +174,7 @@ class Store:
             return conn.execute("SELECT 1 FROM costs WHERE run_id=? LIMIT 1", (run_id,)).fetchone() is not None
 
     def cost_summary(self) -> dict:
-        day = utcnow().astimezone(ZoneInfo("Asia/Seoul")).date().isoformat()
+        day = utcnow().astimezone(KST).date().isoformat()
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM costs ORDER BY created_at DESC").fetchall()
         measured = [row for row in rows if row["cost_krw"] is not None]

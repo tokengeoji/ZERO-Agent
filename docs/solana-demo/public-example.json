@@ -1,0 +1,51 @@
+{
+  "receipt": {
+    "verified": true,
+    "chain": "solana",
+    "cluster": "mainnet-beta",
+    "asset": "USDC",
+    "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "signature": "5Y6xF51Unw2P1LtmhesSgpG2se73gWkxyioEmFfqU6c9qo3sa2WfwE6T2ubpS5jtYMKXVcm3nsK9D4QqDbEzWRT7",
+    "owner": "5Zs2Gi9kKvMzzRxmXc5TPEhGBhon2TdMMRAqRx26B4aC",
+    "amount_atomic": "500000",
+    "amount": "0.500000",
+    "decimals": 6,
+    "slot": 476871084,
+    "block_time": 1796279452,
+    "block_time_utc": "2026-12-03T06:30:52+00:00",
+    "verification_scope": "owner_net_balance_in_finalized_transaction",
+    "evidence": {
+      "commitment": "finalized",
+      "genesis_hash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+      "rpc_host": "api.mainnet-beta.solana.com",
+      "transaction_url": "https://explorer.solana.com/tx/5Y6xF51Unw2P1LtmhesSgpG2se73gWkxyioEmFfqU6c9qo3sa2WfwE6T2ubpS5jtYMKXVcm3nsK9D4QqDbEzWRT7",
+      "account_indices": [
+        2
+      ],
+      "pre_amount_atomic": "862974013986",
+      "post_amount_atomic": "862974513986"
+    }
+  },
+  "market_quote": {
+    "status": "ok",
+    "source": "geckoterminal_public",
+    "source_url": "https://api.geckoterminal.com/api/v2/networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE/trades",
+    "liquidity_source_url": "https://api.geckoterminal.com/api/v2/networks/solana/pools/Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+    "network": "solana",
+    "token_mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "pool_address": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE",
+    "currency": "USD",
+    "price_usd": "1.00079246064439350634185736525304258188611114",
+    "observed_price_usd": "1.00079246064439350634185736525304258188611114",
+    "quoted_at": "2026-12-03T06:36:27+00:00",
+    "checked_at": "2026-12-03T06:37:22.180928+00:00",
+    "liquidity_usd": "18238349.2988",
+    "minimum_liquidity_usd": "100000",
+    "freshness_window_seconds": 120,
+    "valuation_usable": true
+  },
+  "estimated_usd": "0.50039623",
+  "scope": "on_chain_credit",
+  "associated_opportunity_id": null,
+  "public_example": true
+}

@@ -6,6 +6,10 @@
 
 [제출 자료](docs/submission/README.md) · [Codex / Claude Code 연결](docs/clients.md) · [도구 명세](docs/mcp.md) · [검증 기록](docs/verification.md)
 
+## Long Tail 출품용 추가 기능
+
+2026년 12월 1일 이후 추가한 Solana USDC 수령 검증 기능은 공개 거래 서명과 수령 주소를 받아 메인넷에서 확정된 순입금을 확인합니다. CoinGecko 온체인 데이터에서 갱신 시각과 유동성을 확인한 뒤 USD 추정액을 표시합니다. 확인한 입금과 공고 보상 귀속은 각각 근거가 필요합니다. [실행 안내와 공개 거래 예제](docs/solana-reward-receipt.md)
+
 ## 1. 해결하려는 문제와 이용 대상
 
 지원사업과 유급 과업을 찾는 개인은 공고의 조건·마감·준비물을 여러 곳에서 확인하고 같은 내용을 다시 정리한다. 소액의 경제활동에서는 자료 조사와 준비에 드는 시간, 추가 AI 설정 부담도 고려해야 한다.

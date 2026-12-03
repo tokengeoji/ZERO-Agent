@@ -10,6 +10,7 @@ import os
 import re
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -19,18 +20,13 @@ from pydantic import Field
 
 from .config import Settings
 from .models import StrictModel, utcnow
+from .promotion_auth import AUTH_ENV, PromotionAuthError, credential_source, resolve_promotion_token
+from .promotion_credentials import VaultError
 from .store import Store
 
 Platform = Literal["telegram", "discord", "slack", "x", "reddit"]
 POST_KIND = "promotion_post"
 APPROVAL_KIND = "promotion_approval"
-AUTH_ENV = {
-    "telegram": "ZERO_PROMOTION_TELEGRAM_BOT_TOKEN",
-    "discord": "ZERO_PROMOTION_DISCORD_BOT_TOKEN",
-    "slack": "ZERO_PROMOTION_SLACK_BOT_TOKEN",
-    "x": "ZERO_PROMOTION_X_USER_TOKEN",
-    "reddit": "ZERO_PROMOTION_REDDIT_USER_TOKEN",
-}
 
 
 class PromotionTarget(StrictModel):
@@ -87,14 +83,25 @@ def _stored_post(conn, identifier: str) -> dict:
     return json.loads(row[0])
 
 
-def promotion_connections(environment: Mapping[str, str] | None = None) -> dict:
+def promotion_connections(
+    environment: Mapping[str, str] | None = None,
+    *,
+    data_dir: Path | None = None,
+) -> dict:
     environment = _runtime_environment() if environment is None else environment
+    data_dir = data_dir if data_dir is not None else Path(environment.get("DATA_DIR") or "data")
     targets = _configured_targets(environment)
-    return {
-        "platforms": [{
-            "platform": platform, "credential_configured": bool(environment.get(variable)),
+    platforms = []
+    for platform in AUTH_ENV:
+        source = credential_source(platform, data_dir, environment)
+        platforms.append({
+            "platform": platform,
+            "credential_configured": source is not None,
+            "credential_source": source,
             "target_aliases": [name for name, target in targets.items() if target.platform == platform],
-        } for platform, variable in AUTH_ENV.items()],
+        })
+    return {
+        "platforms": platforms,
         "requires_exact_post_approval": True,
     }
 
@@ -178,26 +185,34 @@ async def publish_approved_promotion(
         target = _active_target(environment, plan["target"])
         if plan["route"] != target.model_dump(mode="json"):
             raise ValueError("게시 대상 설정이 변경되었습니다.")
-        token = environment.get(AUTH_ENV[target.platform], "").strip()
-        if not token:
-            raise ValueError("이 게시 채널의 전용 API 인증을 비공개 설정에 등록하세요.")
         approval = conn.execute(
             "SELECT payload FROM objects WHERE kind=? AND id=?", (APPROVAL_KIND, identifier),
         ).fetchone()
         if not approval or json.loads(approval[0]).get("plan_digest") != hashlib.sha256(_canonical(plan)).hexdigest():
             raise ValueError("현재 문구와 게시 대상에 대한 게시 승인이 필요합니다.")
+        if not credential_source(target.platform, store.path.parent, environment):
+            raise ValueError("이 게시 채널의 전용 API 인증을 비공개 설정에 등록하세요.")
         conn.execute("DELETE FROM objects WHERE kind=? AND id=?", (APPROVAL_KIND, identifier))
         plan.update(status="attempting", attempted_at=utcnow().isoformat())
         conn.execute("UPDATE objects SET payload=? WHERE kind=? AND id=?",
                      (_canonical(plan).decode(), POST_KIND, identifier))
 
     try:
-        receipt = await _dispatch(client, target, plan, token)
-        status = receipt["status"]
-        if status not in {"posted", "unknown", "error"} or (status == "posted" and not receipt.get("receipt_id")):
-            raise ValueError("invalid_promotion_receipt")
-    except Exception:
-        status, receipt = "unknown", {"reason": "dispatch_unconfirmed", "receipt_id": None}
+        token = await resolve_promotion_token(
+            client, target.platform, store.path.parent, environment, user_agent=target.user_agent,
+        )
+        if token in plan["text"] or token in (plan["title"] or ""):
+            raise PromotionAuthError("게시 문안에 계정 인증정보를 넣지 마세요.")
+    except (VaultError, PromotionAuthError) as error:
+        status, receipt = "error", {"reason": str(error), "receipt_id": None}
+    else:
+        try:
+            receipt = await _dispatch(client, target, plan, token)
+            status = receipt["status"]
+            if status not in {"posted", "unknown", "error"} or (status == "posted" and not receipt.get("receipt_id")):
+                raise ValueError("invalid_promotion_receipt")
+        except Exception:
+            status, receipt = "unknown", {"reason": "dispatch_unconfirmed", "receipt_id": None}
     plan.update(status=status, receipt=receipt, checked_at=utcnow().isoformat())
     store.put(POST_KIND, identifier, plan)
     return plan

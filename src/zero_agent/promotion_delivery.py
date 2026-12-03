@@ -11,6 +11,7 @@ from typing import Literal
 import httpx
 
 from .daily_slack import BOT_TOKEN, REJECTED, SLACK_POST_URL, SLACK_TS
+from .promotion_slack_oauth import SLACK_ROTATED_BOT_TOKEN
 from .watch_chats import _SLACK_CHANNEL, _TELEGRAM_CHAT, _TELEGRAM_TOKEN, _TelegramLogFilter
 
 PromotionPlatform = Literal["telegram", "slack"]
@@ -18,7 +19,9 @@ MAX_POST_CHARS = 4000
 MAX_RESPONSE_BYTES = 128 * 1024
 
 _MENTION = re.compile(r"<[!@#]|(?<![\w@])@[A-Za-z0-9_]", re.IGNORECASE)
-_SECRET = re.compile(r"\b(?:xox[baprs]-[A-Za-z0-9-]+|[0-9]{5,20}:[A-Za-z0-9_-]{20,160})\b")
+_SECRET = re.compile(
+    r"\b(?:(?:xox[baprs]|xoxe(?:\.xox[bp])?)-[A-Za-z0-9_-]+|[0-9]{5,20}:[A-Za-z0-9_-]{20,160})\b"
+)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
@@ -26,7 +29,9 @@ def _request(
     platform: PromotionPlatform, destination_id: str, text: str, token: str,
 ) -> httpx.Request | None:
     if platform == "slack":
-        if not _SLACK_CHANNEL.fullmatch(destination_id) or not BOT_TOKEN.fullmatch(token):
+        if not _SLACK_CHANNEL.fullmatch(destination_id) or not (
+            BOT_TOKEN.fullmatch(token) or SLACK_ROTATED_BOT_TOKEN.fullmatch(token)
+        ):
             return None
         return httpx.Request(
             "POST",

@@ -268,7 +268,7 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
     @server.tool(annotations=read_local)
     def get_promotion_connections() -> dict:
         """홍보용 인증 설정 여부와 허용 게시 대상 별칭을 조회합니다."""
-        return promotion_connections()
+        return promotion_connections(data_dir=store.path.parent)
 
     @server.tool(annotations=write_local)
     def prepare_promotion_post(request: PromotionRequest) -> dict:

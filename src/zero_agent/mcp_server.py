@@ -39,6 +39,7 @@ from zero_agent.documents import AssistanceContent, ReviewContent
 from zero_agent.intake import IntakeService, OpportunityInput, AssessmentRequest
 from zero_agent.managed import ensure_local_auth, load_managed_settings
 from zero_agent.models import Opportunity, OutcomeRequest, RunRequest, StrictModel, utcnow
+from zero_agent.promotion import PromotionRequest, prepare_promotion, promotion_connections
 from zero_agent.solana_rewards import check_receipt as check_solana_usdc_receipt
 from zero_agent.store import Store
 
@@ -263,6 +264,16 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
     async def verify_solana_usdc_receipt(signature: str, owner: str) -> dict:
         """공개 거래 서명과 수령 주소로 메인넷 USDC 순입금과 시장 추정액을 조회합니다."""
         return await check_solana_usdc_receipt(signature, owner)
+
+    @server.tool(annotations=read_local)
+    def get_promotion_connections() -> dict:
+        """홍보용 인증 설정 여부와 허용 게시 대상 별칭을 조회합니다."""
+        return promotion_connections()
+
+    @server.tool(annotations=write_local)
+    def prepare_promotion_post(request: PromotionRequest) -> dict:
+        """허용된 채널에 게시할 문안과 공식 공고를 로컬 초안에 저장합니다."""
+        return prepare_promotion(store, request)
 
     @server.tool(annotations=read_local)
     def list_artifacts(opportunity_id: str | None = None, limit: int = 20) -> dict:

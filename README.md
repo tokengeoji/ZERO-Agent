@@ -86,7 +86,7 @@ uv run --frozen zero-mcp --print-config
 
 [24개 MCP 도구 전체](docs/mcp.md) · [입력·판단·OCR 계약](docs/intake.md) · [문서 저장·검토 계약](docs/client-preparation.md)
 
-공개 GitHub 과업 주소가 있다면 **“이 이슈 원문을 확인하고, 내 자격에서 아직 확인할 조건과 준비 메모를 정리해 줘”**라고 요청한다. `prepare_github_issue`가 공개 원문, 조건 평가, 체크리스트와 다음 도구의 인자를 제공한다. [심사 재현 절차](docs/submission/judge-rehearsal.md)
+공개 GitHub 과업 주소가 있다면 **“이 이슈 원문을 확인하고, 내 자격에서 아직 확인할 조건과 준비 메모를 정리해 줘”**라고 요청한다. `prepare_github_issue`는 공개 원문, 조건 평가와 체크리스트를 제공한다. `prepare_draft=true`로 호출하면 AI 작성에 필요한 자료를 바로 받거나, 같은 원문으로 저장한 문서를 읽어 이어갈 수 있다. [심사 재현 절차](docs/submission/judge-rehearsal.md)
 
 ### 호스트 AI와 서버의 역할
 
@@ -165,7 +165,7 @@ uv run --frozen ruff check .
 uv run --frozen pytest -q
 ```
 
-2026-12-10 KST에 잠금 파일로 새 환경을 설치해 테스트 **299개**와 Ruff를 통과했다. 공개 GitHub 검색과 이슈 단건 조회의 실제 요청도 확인했다. 초기 코드의 테스트와 응답 재생 결과는 [검증 기록](docs/verification.md)에 보관한다.
+2026-12-10 KST에 잠금 파일로 새 환경을 설치해 테스트 **304개**와 Ruff를 통과했다. 공개 GitHub 검색과 특정 이슈 조회의 검증 절차는 [심사 재현 절차](docs/submission/judge-rehearsal.md)에 있다. 초기 코드의 테스트와 응답 재생 결과는 [검증 기록](docs/verification.md)에 보관한다.
 
 [검증 기록](docs/verification.md)은 SDK 통신·자동 테스트·실제 응답 재생·실호스트·빌더·실수익을 구분한다. 테스트 fixture는 격리된 임시 DB에만 사용하며 실제 운영 자료를 채우지 않는다. 이전 버전의 테스트 수를 현재 버전 결과로 재사용하지 않는다.
 

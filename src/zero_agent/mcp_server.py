@@ -32,6 +32,7 @@ from zero_agent.actions import deadline_calendar
 from zero_agent.client_preparation import ClientPreparationService
 from zero_agent.config import Settings
 from zero_agent.connectors import GithubBountyConnector, Gov24Connector
+from zero_agent.connectors.github import github_issue_source_id
 from zero_agent.coupons import CouponCalculationRequest, calculate_coupon
 from zero_agent.engine import Planner
 from zero_agent.goals import GoalRequest, GoalService
@@ -39,7 +40,7 @@ from zero_agent.documents import AssistanceContent, ReviewContent
 from zero_agent.intake import IntakeService, OpportunityInput, AssessmentRequest
 from zero_agent.managed import ensure_local_auth, load_managed_settings
 from zero_agent.models import Opportunity, OutcomeRequest, RunRequest, StrictModel, utcnow
-from zero_agent.store import Store
+from zero_agent.store import Store, opportunity_revision
 
 
 class _SafeFastMCP(FastMCP):
@@ -130,7 +131,9 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
         instructions=(
             "이 서버는 MCP 전용이며 추론 담당은 연결한 AI 클라이언트입니다. 별도 LLM 키 없이 "
             "prepare_workspace를 사용할 수 있습니다. 사용자가 공개 GitHub bounty 이슈 주소를 주면 "
-            "prepare_github_issue와 그 결과의 next_arguments를 사용하세요. run_goal은 공개 자료를 "
+            "prepare_github_issue를 사용하세요. 초안도 요청받았다면 prepare_draft=true로 "
+            "작성 맥락을 받거나 기존 문서를 읽으세요. cached_history는 마지막 확인 상태의 기록입니다. "
+            "현재 참여 가능성을 확인한 자료로 사용하지 마세요. run_goal은 공개 자료를 "
             "조회하고 조건 평가·체크리스트를 저장합니다. client_next_steps의 실제 ID로 "
             "get_preparation_context를 호출하세요. client_next_steps는 초기 제안이며 완료 상태를 추적하지 않습니다. "
             "context의 existing_artifacts가 있으면 get_artifact로 읽고 기존 문서·검토를 재사용하세요. "
@@ -339,15 +342,20 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
         return report
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
-    async def prepare_github_issue(issue_url: str) -> dict:
-        """공개 GitHub bounty 이슈 주소 하나로 원문 조회, 평가, 신청 준비 체크리스트를 받습니다."""
+    async def prepare_github_issue(issue_url: str, prepare_draft: bool = False) -> dict:
+        """공개 GitHub bounty 원문과 평가를 읽습니다. 초안이 필요하면 prepare_draft=true로 작성 맥락이나 저장본도 찾습니다."""
         result = await connectors["github"].fetch_issue(issue_url)
         if result.issue_source_id is None or result.issue_status is None or result.requested_at is None:
-            return {
+            failure = {
                 "status": "source_error",
                 "message": result.message,
                 "external_action_performed": False,
             }
+            source_id = github_issue_source_id(issue_url)
+            history = store.github_issue_history(source_id) if source_id else None
+            if history is not None:
+                failure["cached_history"] = history
+            return failure
         opportunity = store.record_github_issue(
             result.issue_source_id, result.issue_status, result.requested_at,
             result.opportunities[0] if result.opportunities else None,
@@ -361,7 +369,7 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
         request = RunRequest(opportunity_ids=[opportunity.id])
         planned = await asyncio.to_thread(Planner(settings.usd_krw).run, [opportunity], request)
         store.save_run(planned)
-        return {
+        ready = {
             "status": "prepared",
             "source_message": "공개 원문을 확인했습니다. 보상·지급 가능성과 개인 자격은 미확인입니다.",
             "opportunity": opportunity.model_dump(mode="json", exclude={"summary", "evidence"}),
@@ -373,6 +381,21 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
             "next_arguments": {"opportunity_id": opportunity.id, "mode": "draft"},
             "external_action_performed": False,
         }
+        if prepare_draft:
+            if planned.items[0].decision == "blocked":
+                ready.update(next_tool=None, next_arguments={})
+            else:
+                context = preparation.prepare(
+                    opportunity.id, resume=True, expected_revision=opportunity_revision(opportunity),
+                )
+                ready["preparation"] = context
+                ready["next_tool"] = context["next_tool"]
+                if "request_id" in context:
+                    ready["next_arguments"] = {"request_id": context["request_id"]}
+                    ready["additional_inputs"] = ["content", "idempotency_key"]
+                else:
+                    ready["next_arguments"] = context["next_arguments"]
+        return ready
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
     async def plan(request: RunRequest) -> dict:

@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from .connectors.github import github_issue_source_id
 from .models import Opportunity, OutcomeRequest, RunResult, utcnow
 
 # The ledger's current-day contract is KST (UTC+09:00). Do not depend on an
@@ -160,6 +161,47 @@ class Store:
             "LEFT JOIN objects ON kind='opportunity' AND id=source_index.object_id WHERE source=? AND source_id=?",
             (source, source_id),
         ).fetchone()
+
+    def github_issue_history(self, source_id: str) -> dict | None:
+        """Read earlier observations and one artifact reference without refreshing the source."""
+        source_url = f"https://github.com/{source_id}"
+        if github_issue_source_id(source_url) != source_id:
+            return None
+        with self.connect() as conn:
+            conn.execute("BEGIN")
+            observation = self._github_observation(conn, source_id)
+            row = self._opportunity_row(conn, "github", source_id)
+            try:
+                candidate = Opportunity.model_validate_json(row["payload"]) if row and row["payload"] else None
+            except ValidationError:
+                candidate = None
+            if observation is None and candidate is None:
+                return None
+            evidence = None
+            artifact = None
+            if candidate:
+                evidence = next((
+                    item for item in candidate.evidence
+                    if item.source_kind == "public_api" and github_issue_source_id(str(item.url)) == source_id
+                ), None)
+                artifact = conn.execute(
+                    "SELECT id, json_extract(payload,'$.kind') AS kind, "
+                    "json_extract(payload,'$.status') AS status, json_extract(payload,'$.created_at') AS created_at "
+                    "FROM objects WHERE kind='artifact' AND json_extract(payload,'$.opportunity_id')=? "
+                    "ORDER BY CASE WHEN json_extract(payload,'$.kind')='client_assistance' THEN 0 ELSE 1 END, "
+                    "created_at DESC, id LIMIT 1",
+                    (candidate.id,),
+                ).fetchone()
+            return {
+                "opportunity_id": candidate.id if candidate else None,
+                "title": candidate.title if candidate else None,
+                "source_url": source_url,
+                "source_checked_at": evidence.retrieved_at.isoformat() if evidence else None,
+                "last_exact_observation": {
+                    "status": observation["status"], "requested_at": observation["requested_at"],
+                } if observation else None,
+                "artifact": dict(artifact) if artifact else None,
+            }
 
     def _upsert_opportunity(self, conn, opportunity: Opportunity, observation: dict | None) -> Opportunity:
         existing = self._opportunity_row(conn, opportunity.source, opportunity.source_id)

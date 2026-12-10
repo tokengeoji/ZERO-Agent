@@ -145,6 +145,113 @@ async def test_prepare_public_github_issue_through_mcp(tmp_path, monkeypatch):
         assert result["external_action_performed"] is False
 
 
+async def test_github_draft_one_call_reuses_pending_and_saved_work(tmp_path, monkeypatch):
+    from zero_agent.connectors.github import GithubBountyConnector
+
+    url = "https://github.com/test-owner/test-repo/issues/1"
+    source = {
+        "html_url": url, "number": 1, "title": "Isolated GitHub draft fixture",
+        "body": "격리 테스트의 자료 준비 조건입니다.", "state": "open", "labels": [{"name": "bounty"}],
+    }
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=source))) as client:
+        monkeypatch.setattr(
+            "zero_agent.mcp_server.GithubBountyConnector", lambda *_: GithubBountyConnector(client=client),
+        )
+        store = Store(tmp_path / "zero.sqlite3")
+        server = create_mcp(settings_for(tmp_path), store)
+
+        async def call(name, **kwargs):
+            return unpack(await server.call_tool(name, kwargs))
+
+        draft = await call("prepare_github_issue", issue_url=url, prepare_draft=True)
+        request = draft["preparation"]
+        assert request["DATA"]["sources"]
+        assert draft["next_tool"] == "save_client_preparation"
+        assert draft["next_arguments"] == {"request_id": request["request_id"]}
+        assert draft["additional_inputs"] == ["content", "idempotency_key"]
+        retry = await call("prepare_github_issue", issue_url=url, prepare_draft=True)
+        assert retry["preparation"]["request_id"] == request["request_id"]
+        assert retry["preparation"]["DATA"] == request["DATA"]
+        artifact = await call(
+            draft["next_tool"], **draft["next_arguments"], idempotency_key="isolated-fast-draft-key",
+            content={
+                "summary": "격리 테스트 초안", "checklist": ["자료 준비 조건을 확인합니다."],
+                "unknowns": ["실제 지급 여부"], "draft": "테스트 전용 문구입니다.",
+                "source_quotes": [{"source_id": "evidence-0", "quote": source["body"]}],
+            },
+        )
+        resumed = await call("prepare_github_issue", issue_url=url, prepare_draft=True)
+        assert resumed["next_tool"] == "get_artifact"
+        assert resumed["next_arguments"] == {"artifact_id": artifact["id"]}
+        assert "request_id" not in resumed["preparation"]
+        assert (await call(resumed["next_tool"], **resumed["next_arguments"])) == artifact
+        with store.connect() as conn:
+            assert conn.execute("SELECT count(*) FROM client_preparation_requests").fetchone()[0] == 1
+
+        source["body"] = "내용이 실제로 바뀐 격리 테스트 원문입니다."
+        changed = await call("prepare_github_issue", issue_url=url, prepare_draft=True)
+        assert changed["next_tool"] == "save_client_preparation"
+        assert changed["preparation"]["request_id"] != request["request_id"]
+        assert changed["preparation"]["existing_artifacts"] == []
+
+
+async def test_github_source_error_can_read_previous_memo_without_new_preparation(tmp_path, monkeypatch):
+    from zero_agent.connectors.github import GithubBountyConnector
+
+    url = "https://github.com/test-owner/test-repo/issues/1"
+    source = {
+        "html_url": url, "number": 1, "title": "Isolated history fixture",
+        "body": "격리 테스트 자료입니다.", "state": "open", "labels": [{"name": "bounty"}],
+    }
+    http_status = 200
+
+    def respond(_request):
+        return httpx.Response(http_status, json=source if http_status == 200 else {})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(
+            "zero_agent.mcp_server.GithubBountyConnector", lambda *_: GithubBountyConnector(client=client),
+        )
+        store = Store(tmp_path / "zero.sqlite3")
+        server = create_mcp(settings_for(tmp_path), store)
+
+        async def call(name, **kwargs):
+            return unpack(await server.call_tool(name, kwargs))
+
+        ready = await call("prepare_github_issue", issue_url=url, prepare_draft=True)
+        artifact = await call(
+            ready["next_tool"], **ready["next_arguments"], idempotency_key="isolated-cached-draft-key",
+            content={
+                "summary": "격리 테스트 준비 기록", "checklist": ["원문 조건을 확인합니다."],
+                "unknowns": ["지급 여부"], "draft": "테스트 전용 메모입니다.",
+                "source_quotes": [{"source_id": "evidence-0", "quote": source["body"]}],
+            },
+        )
+        http_status = 502
+        failed = await call("prepare_github_issue", issue_url=url, prepare_draft=True)
+        history = failed["cached_history"]
+        assert failed["status"] == "source_error"
+        assert history["source_checked_at"] == ready["source_checked_at"]
+        assert history["last_exact_observation"]["status"] == "open"
+        assert history["artifact"]["id"] == artifact["id"]
+        assert set(failed) == {"status", "message", "external_action_performed", "cached_history"}
+        assert "cached_history" not in (await call("prepare_github_issue", issue_url=url + "9"))
+        assert "cached_history" not in (await call("prepare_github_issue", issue_url="https://example.org/issue/1"))
+        assert (await call("get_artifact", artifact_id=artifact["id"])) == artifact
+
+        http_status = 200
+        source["state"] = "closed"
+        assert (await call("prepare_github_issue", issue_url=url, prepare_draft=True))["status"] == "no_open_bounty"
+        http_status = 502
+        closed_history = (await call("prepare_github_issue", issue_url=url, prepare_draft=True))["cached_history"]
+        assert closed_history["last_exact_observation"]["status"] == "closed"
+        assert closed_history["artifact"]["id"] == artifact["id"]
+        assert (await call("plan", request={}))["items"][0]["decision"] == "blocked"
+        with store.connect() as conn:
+            assert conn.execute("SELECT count(*) FROM client_preparation_requests").fetchone()[0] == 1
+
+
 @pytest.mark.parametrize("inactive", [{"state": "closed"}, {"labels": [{"name": "documentation"}]}])
 async def test_exact_inactive_github_issue_blocks_preparation_and_reopens_without_losing_history(
     tmp_path, monkeypatch, inactive,

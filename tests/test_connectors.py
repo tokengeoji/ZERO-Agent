@@ -166,6 +166,19 @@ async def test_direct_github_issue_rejects_non_github_input_without_request():
     assert result.status == "error" and result.opportunities == []
 
 
+def test_public_github_url_maps_to_exact_local_issue_identity():
+    from zero_agent.connectors.github import github_issue_source_id
+
+    assert github_issue_source_id("https://GitHub.com/Test-Owner/Test-Repo/issues/1") == "test-owner/test-repo/issues/1"
+    for invalid in (
+        "https://example.org/Test-Owner/Test-Repo/issues/1",
+        "https://github.com/Test-Owner/Test-Repo/pull/1",
+        "https://github.com/Test-Owner/Test-Repo/issues/1?token=test-only",
+        "https://github.com/Test-Owner/Test-Repo/issues/1#issuecomment-1",
+    ):
+        assert github_issue_source_id(invalid) is None
+
+
 def test_github_discovers_public_repositories_without_setup_or_token():
     async def scenario():
         def respond(request):

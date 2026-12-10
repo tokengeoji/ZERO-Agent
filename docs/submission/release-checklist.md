@@ -10,7 +10,7 @@
 - [ ] API 키·토큰·사용자 DB·원본 이미지·민감 로그가 추적 파일에 없음.
 - [x] 기존 작업과 이번 변경을 Git 이력으로 설명할 수 있음.
 
-잠금 파일로 Linux에서 새로 설치해 **299개 테스트·Ruff**를 통과했다. 공개 GitHub 검색과 특정 이슈의 MCP 호출도 확인했다. [대표 시나리오](judge-rehearsal.md)
+잠금 파일로 Linux에서 새로 설치해 **304개 테스트·Ruff**를 통과했다. 대표 검증은 공개 원문 조회와 작성 맥락·저장본 재사용을 다룬다. [대표 시나리오](judge-rehearsal.md)
 
 코드 검증 근거: [검증 기록](../verification.md), [GitHub Actions](https://github.com/tokengeoji/ZERO-Agent/actions). 이전 v0.3의 347개 테스트는 과거 버전의 결과이며 현재 제출 커밋의 검증으로 대체하지 않는다.
 

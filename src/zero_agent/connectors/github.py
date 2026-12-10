@@ -40,6 +40,15 @@ def _issue_parts(url: str) -> tuple[str, str]:
     return repository, parts[3]
 
 
+def github_issue_source_id(issue_url: str) -> str | None:
+    """Return the canonical local identifier for a valid public issue URL."""
+    try:
+        repository, number = _issue_parts(issue_url)
+    except ValueError:
+        return None
+    return f"{repository}/issues/{number}".casefold()
+
+
 def _label_names(row: dict, *, strict: bool = False) -> list[str]:
     labels = row.get("labels")
     if not isinstance(labels, list):

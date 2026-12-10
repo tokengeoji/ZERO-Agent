@@ -8,15 +8,15 @@
 
 ## 확인할 결과
 
-1. `prepare_github_issue`에서 원문 주소, `source_kind=public_api`, 체크리스트, 다음 도구의 이름과 인자를 확인한다. 예시 원문의 보상 규칙은 공고에 적힌 정보다. 개인 자격과 돈 수령은 별도 확인 대상으로 남긴다.
-2. `get_preparation_context`의 원문에서 정확한 문장을 가져와 AI가 작성한 메모에 인용한다. `save_client_preparation`과 검토 단계를 거쳐 저장한 문서 ID를 확인한다. 수정한 입력이 원문 인용과 불일치할 경우 저장 실패를 확인한다.
-3. 원문이 그대로면 다시 조회해도 `existing_artifacts`에 저장한 문서가 표시된다. `get_artifact`로 준비 메모를 읽고 기존 초안을 재사용한다. 원문 조건이 바뀐 경우에는 새 작성 요청으로 평가를 갱신한다.
-4. 이슈가 닫혔거나 bounty 라벨이 없음을 원문에서 확인하면 `no_open_bounty`가 나온다. 기존 후보는 계획의 차단 상태로 바뀌고 저장 문서는 그대로 조회할 수 있다. 일시적인 조회 오류나 검색 결과에 이슈가 빠진 경우에는 `source_error` 등의 안내를 확인한다. 사용자가 적법하게 확보한 원문이 있으면 `add_opportunity`로 등록하되 출처는 `user_provided`로 보관한다.
+1. `prepare_github_issue`를 `prepare_draft=true`와 함께 호출해 원문 주소, `source_kind=public_api`, 체크리스트, 작성 맥락을 확인한다. 개인 자격과 돈 수령은 추가 확인 대상으로 남긴다.
+2. `preparation.DATA`의 원문에서 정확한 문장을 가져와 AI가 작성한 메모에 인용한다. `save_client_preparation`의 요청 ID는 첫 응답에서 받는다. 문서를 쓰기 전에 같은 링크를 다시 호출하면 유효한 미완료 요청이 이어진다. 인용이 원문과 다르면 저장 실패를 확인한다.
+3. 정상 문서를 저장한 뒤 같은 원문의 링크를 다시 호출하면 `get_artifact`와 동일한 문서 ID가 돌아온다. 원문 조건이 바뀌면 새 작성 요청을 사용한다.
+4. 이슈가 닫혔거나 bounty 라벨이 없음을 원문에서 확인하면 `no_open_bounty`가 나온다. 기존 후보는 계획의 차단 상태로 바뀌고 저장 문서는 그대로 조회할 수 있다. 일시적인 조회 실패는 `source_error`로 표시되며, `cached_history`가 있으면 그 문서를 과거 기록으로 열 수 있다.
 
 ## 실행 환경
 
 ```bash
-git clone --branch be-my-agent/final --single-branch https://github.com/tokengeoji/ZERO-Agent.git zero-mcp-contest
+git clone --branch be-my-agent/refined --single-branch https://github.com/tokengeoji/ZERO-Agent.git zero-mcp-contest
 cd zero-mcp-contest
 uv sync --frozen
 uv run --frozen zero-mcp --check

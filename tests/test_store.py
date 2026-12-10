@@ -62,6 +62,57 @@ def test_source_identity_upsert_does_not_create_duplicate(store):
     assert store.opportunities()[0].title == "TEST ONLY refreshed source"
 
 
+def test_public_github_history_returns_only_matching_document_reference_and_observed_status(store):
+    source_id = "fixture-owner/fixture-repo/issues/1"
+    source_url = f"https://github.com/{source_id}"
+    observed = datetime(2026, 12, 10, 5, tzinfo=timezone.utc)
+    item = opportunity(
+        source="github", source_id=source_id, source_url=source_url, metadata={"secret": "fixture-only"},
+        evidence=[{
+            "url": source_url, "title": "Synthetic public issue", "excerpt": "fixture-only original body",
+            "retrieved_at": observed, "source_kind": "public_api",
+        }],
+    )
+    store.record_github_issue(source_id, "open", observed, item)
+    artifact = {
+        "id": "historical-test-memo", "opportunity_id": item.id, "kind": "client_assistance",
+        "status": "client_reviewed", "created_at": observed.isoformat(), "content": "fixture-only draft",
+    }
+    store.put("artifact", artifact["id"], artifact)
+    store.put("artifact", "more-recent-checklist", {
+        **artifact, "kind": "checklist", "created_at": (observed + timedelta(minutes=1)).isoformat(),
+    })
+    blocked_at = observed + timedelta(minutes=2)
+    store.record_github_issue(source_id, "closed", blocked_at, None)
+    before = store.get("opportunity", item.id)
+
+    assert store.github_issue_history(source_id) == {
+        "opportunity_id": item.id, "title": item.title, "source_url": source_url,
+        "source_checked_at": observed.isoformat(),
+        "last_exact_observation": {"status": "closed", "requested_at": blocked_at.isoformat()},
+        "artifact": {key: artifact[key] for key in ("id", "kind", "status", "created_at")},
+    }
+    assert store.get("opportunity", item.id) == before
+    assert store.get("artifact", artifact["id"]) == artifact
+    assert store.github_issue_history("fixture-owner/fixture-repo/issues/2") is None
+    assert store.github_issue_history(f"{source_id}?token=fixture-only") is None
+
+
+def test_public_github_history_keeps_inactive_observation_without_a_candidate(store):
+    source_id = "fixture-owner/fixture-repo/issues/5"
+    observed = datetime(2026, 12, 10, 5, tzinfo=timezone.utc)
+    store.record_github_issue(source_id, "no_bounty", observed, None)
+
+    assert store.github_issue_history(source_id) == {
+        "opportunity_id": None, "title": None, "source_url": f"https://github.com/{source_id}",
+        "source_checked_at": None, "last_exact_observation": {
+            "status": "no_bounty", "requested_at": observed.isoformat(),
+        },
+        "artifact": None,
+    }
+    assert store.opportunities() == []
+
+
 def test_budget_reservation_is_atomic_across_concurrent_connections(store):
     barrier = Barrier(2)
     def reserve_one(index):

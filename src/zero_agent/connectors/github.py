@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -17,6 +18,12 @@ API_ROOT = "https://api.github.com"
 REPO_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}\Z")
 ISSUE_NUMBER = re.compile(r"[1-9][0-9]{0,17}\Z")
 HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+
+class GithubIssueResult(ConnectorResult):
+    issue_source_id: str | None = None
+    issue_status: Literal["open", "closed", "no_bounty"] | None = None
+    requested_at: datetime | None = None
 
 
 def _issue_parts(url: str) -> tuple[str, str]:
@@ -33,11 +40,13 @@ def _issue_parts(url: str) -> tuple[str, str]:
     return repository, parts[3]
 
 
-def _label_names(row: dict) -> list[str]:
+def _label_names(row: dict, *, strict: bool = False) -> list[str]:
     labels = row.get("labels")
     if not isinstance(labels, list):
         raise ConnectorDataError("missing label list")
     names = [label.get("name", "") if isinstance(label, dict) else label for label in labels]
+    if strict and any(not isinstance(name, str) or not name.strip() for name in names):
+        raise ConnectorDataError("invalid exact issue label")
     return [name for name in names if isinstance(name, str)]
 
 
@@ -154,28 +163,41 @@ class GithubBountyConnector:
         except (httpx.HTTPError, ValueError, TypeError) as exc:
             return ConnectorResult(source="github", status="error", message=failure_message(exc))
 
-    async def fetch_issue(self, issue_url: str) -> ConnectorResult:
+    async def fetch_issue(self, issue_url: str) -> GithubIssueResult:
         """Read only the public issue at the supplied GitHub URL."""
         try:
             repository, number = _issue_parts(issue_url)
         except ValueError:
-            return ConnectorResult(source="github", status="error",
-                                   message="https://github.com/소유자/저장소/issues/번호 형식의 이슈 주소를 입력하세요.")
+            return GithubIssueResult(source="github", status="error",
+                                     message="https://github.com/소유자/저장소/issues/번호 형식의 이슈 주소를 입력하세요.")
         endpoint = f"{API_ROOT}/repos/{repository}/issues/{number}"
+        requested_at = utcnow()
         try:
             row = await get_json(endpoint, headers=HEADERS, params={}, client=self._client, trust_environment=True)
             actual = _issue_parts(text_field(row, "html_url", required=True))
             if actual[0].casefold() != repository.casefold() or actual[1] != number:
                 raise ConnectorDataError("GitHub returned another issue")
-            labels = _label_names(row)
-            if "pull_request" in row or row.get("state") != "open" or "bounty" not in {n.casefold() for n in labels}:
-                return ConnectorResult(source="github", status="ok",
-                                       message="열려 있는 bounty 라벨 이슈만 보상 후보로 저장합니다.")
+            if "pull_request" in row or row.get("state") not in ("open", "closed"):
+                raise ConnectorDataError("GitHub returned an unknown issue state")
+            if "number" in row and (type(row["number"]) is not int or row["number"] != int(number)):
+                raise ConnectorDataError("GitHub returned another issue number")
+            text_field(row, "title", required=True)
+            labels = _label_names(row, strict=True)
             now = utcnow()
+            if row["state"] == "closed" or "bounty" not in {n.casefold() for n in labels}:
+                return GithubIssueResult(
+                    source="github", status="ok", fetched_at=now, requested_at=requested_at,
+                    issue_source_id=f"{actual[0]}/issues/{number}".casefold(),
+                    issue_status="closed" if row["state"] == "closed" else "no_bounty",
+                    message="열려 있는 bounty 라벨 이슈만 보상 후보로 저장합니다.",
+                )
             opportunity = _opportunity(
                 row, *actual, labels, now, endpoint=endpoint, page=None, scope="public_github_issue",
             )
-            return ConnectorResult(source="github", status="ok", opportunities=[opportunity], fetched_at=now,
-                                   message="공개 원문을 읽었습니다. 보상·지급 가능성과 개인 자격은 미확인입니다.")
+            return GithubIssueResult(
+                source="github", status="ok", opportunities=[opportunity], fetched_at=now, requested_at=requested_at,
+                issue_source_id=opportunity.source_id, issue_status="open",
+                message="공개 원문을 읽었습니다. 보상·지급 가능성과 개인 자격은 미확인입니다.",
+            )
         except (httpx.HTTPError, ValueError, TypeError) as exc:
-            return ConnectorResult(source="github", status="error", message=failure_message(exc))
+            return GithubIssueResult(source="github", status="error", message=failure_message(exc))

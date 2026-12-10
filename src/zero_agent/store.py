@@ -17,6 +17,8 @@ from .models import Opportunity, OutcomeRequest, RunResult, utcnow
 # operating-system IANA database, which is absent in a default Windows install.
 KST = timezone(timedelta(hours=9), name="KST")
 _DISCOVERY_SOURCES = {"github", "gov24"}
+GITHUB_INACTIVE_KEY = "github_issue_unavailable"
+_GITHUB_REVISION_KEY = "github_issue_last_inactive_at"
 _ASSESSMENT_FIELDS = (
     "reward_amount", "reward_basis", "payout_probability", "upfront_cost", "fee",
     "human_minutes", "estimated_execution_cost_krw", "eligibility", "eligibility_reasons",
@@ -49,6 +51,8 @@ def _preserve_assessment(previous: Opportunity, incoming: Opportunity) -> Opport
     metadata = source_before_assessment["metadata"]
     metadata.pop("client_assessment")
     metadata.pop("financial_facts_verified_by_service", None)
+    metadata.pop(GITHUB_INACTIVE_KEY, None)
+    metadata.pop(_GITHUB_REVISION_KEY, None)
     # These connector records begin with the model defaults for client-assessed terms.
     for field in _ASSESSMENT_FIELDS:
         source_before_assessment[field] = Opportunity.model_fields[field].get_default(call_default_factory=True)
@@ -62,6 +66,17 @@ def _preserve_assessment(previous: Opportunity, incoming: Opportunity) -> Opport
             "financial_facts_verified_by_service": False,
         },
     })
+
+
+def _apply_github_observation(opportunity: Opportunity, observation: dict) -> Opportunity:
+    metadata = dict(opportunity.metadata)
+    if observation["status"] == "open":
+        metadata.pop(GITHUB_INACTIVE_KEY, None)
+    else:
+        metadata[GITHUB_INACTIVE_KEY] = observation["status"]
+    if observation["last_inactive_at"] is not None:
+        metadata[_GITHUB_REVISION_KEY] = observation["last_inactive_at"]
+    return opportunity.model_copy(update={"metadata": metadata})
 
 
 class BudgetExceeded(ValueError):
@@ -128,31 +143,86 @@ class Store:
     def upsert_opportunity(self, opportunity: Opportunity) -> Opportunity:
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            existing = conn.execute(
-                "SELECT source_index.object_id, objects.payload FROM source_index "
-                "LEFT JOIN objects ON kind='opportunity' AND id=source_index.object_id "
-                "WHERE source=? AND source_id=?",
-                (opportunity.source, opportunity.source_id),
-            ).fetchone()
-            if existing:
-                opportunity = opportunity.model_copy(update={"id": existing["object_id"]})
-                if opportunity.source in _DISCOVERY_SOURCES and existing["payload"] is not None:
-                    try:
-                        previous = Opportunity.model_validate_json(existing["payload"])
-                    except ValidationError:
-                        previous = None
-                    if previous is not None:
-                        opportunity = _preserve_assessment(previous, opportunity)
-            conn.execute(
-                "INSERT OR REPLACE INTO source_index VALUES (?,?,?)",
-                (opportunity.source, opportunity.source_id, opportunity.id),
-            )
-            conn.execute(
-                "INSERT INTO objects VALUES ('opportunity',?,?,?) "
-                "ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload",
-                (opportunity.id, opportunity.model_dump_json(), utcnow().isoformat()),
-            )
+            observation = self._github_observation(conn, opportunity.source_id) if opportunity.source == "github" else None
+            return self._upsert_opportunity(conn, opportunity, observation)
+
+    @staticmethod
+    def _github_observation(conn, source_id: str) -> dict | None:
+        row = conn.execute(
+            "SELECT payload FROM objects WHERE kind='github_issue_observation' AND id=?", (source_id,),
+        ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    @staticmethod
+    def _opportunity_row(conn, source: str, source_id: str):
+        return conn.execute(
+            "SELECT source_index.object_id, objects.payload FROM source_index "
+            "LEFT JOIN objects ON kind='opportunity' AND id=source_index.object_id WHERE source=? AND source_id=?",
+            (source, source_id),
+        ).fetchone()
+
+    def _upsert_opportunity(self, conn, opportunity: Opportunity, observation: dict | None) -> Opportunity:
+        existing = self._opportunity_row(conn, opportunity.source, opportunity.source_id)
+        if existing:
+            opportunity = opportunity.model_copy(update={"id": existing["object_id"]})
+            if opportunity.source in _DISCOVERY_SOURCES and existing["payload"] is not None:
+                try:
+                    previous = Opportunity.model_validate_json(existing["payload"])
+                except ValidationError:
+                    previous = None
+                if previous is not None:
+                    if observation and observation["status"] != "open":
+                        return previous
+                    opportunity = _preserve_assessment(previous, opportunity)
+        if observation:
+            opportunity = _apply_github_observation(opportunity, observation)
+        conn.execute(
+            "INSERT OR REPLACE INTO source_index VALUES (?,?,?)",
+            (opportunity.source, opportunity.source_id, opportunity.id),
+        )
+        conn.execute(
+            "INSERT INTO objects VALUES ('opportunity',?,?,?) "
+            "ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload",
+            (opportunity.id, opportunity.model_dump_json(), utcnow().isoformat()),
+        )
         return opportunity
+
+    def record_github_issue(
+        self, source_id: str, status: str, requested_at: datetime, opportunity: Opportunity | None,
+    ) -> Opportunity | None:
+        """Apply exact public reads in request order; return the current active candidate only."""
+        if status not in {"open", "closed", "no_bounty"} or requested_at.utcoffset() is None:
+            raise ValueError("invalid GitHub issue observation")
+        if status == "open" and (opportunity is None or opportunity.source != "github"
+                                 or opportunity.source_id != source_id):
+            raise ValueError("the GitHub candidate does not match its observation")
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            previous = self._github_observation(conn, source_id)
+            if previous and datetime.fromisoformat(previous["requested_at"]) >= requested_at:
+                row = self._opportunity_row(conn, "github", source_id)
+                if previous["status"] == "open" and row is not None and row["payload"] is not None:
+                    return Opportunity.model_validate_json(row["payload"])
+                return None
+            last_inactive_at = previous["last_inactive_at"] if previous else None
+            if status != "open" and (previous is None or previous["status"] == "open"):
+                last_inactive_at = requested_at.isoformat()
+            observation = {"status": status, "requested_at": requested_at.isoformat(), "last_inactive_at": last_inactive_at}
+            conn.execute(
+                "INSERT INTO objects VALUES ('github_issue_observation',?,?,?) "
+                "ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload",
+                (source_id, json.dumps(observation), requested_at.isoformat()),
+            )
+            if status == "open" and opportunity is not None:
+                return self._upsert_opportunity(conn, opportunity, observation)
+            row = self._opportunity_row(conn, "github", source_id)
+            if row is not None and row["payload"] is not None:
+                blocked = _apply_github_observation(Opportunity.model_validate_json(row["payload"]), observation)
+                conn.execute(
+                    "UPDATE objects SET payload=? WHERE kind='opportunity' AND id=?",
+                    (blocked.model_dump_json(), blocked.id),
+                )
+            return None
 
     def opportunities(self) -> list[Opportunity]:
         return [Opportunity.model_validate(value) for value in self.list("opportunity")]

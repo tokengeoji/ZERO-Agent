@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from datetime import datetime, timezone
@@ -142,6 +143,122 @@ async def test_prepare_public_github_issue_through_mcp(tmp_path, monkeypatch):
         assert context["existing_artifacts"] == []
         assert context["request_id"]
         assert result["external_action_performed"] is False
+
+
+@pytest.mark.parametrize("inactive", [{"state": "closed"}, {"labels": [{"name": "documentation"}]}])
+async def test_exact_inactive_github_issue_blocks_preparation_and_reopens_without_losing_history(
+    tmp_path, monkeypatch, inactive,
+):
+    from zero_agent.connectors.github import GithubBountyConnector
+
+    url = "https://github.com/test-owner/test-repo/issues/1"
+    opened = {
+        "html_url": url, "number": 1, "title": "Synthetic bounty fixture, not an actual offer",
+        "body": "테스트 보상 10,000원.", "state": "open", "labels": [{"name": "bounty"}],
+    }
+    exact = opened
+    indexed = []
+
+    def respond(request):
+        if request.url.path == "/search/issues":
+            return httpx.Response(200, json={"items": indexed})
+        return httpx.Response(200, json=exact)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(
+            "zero_agent.mcp_server.GithubBountyConnector", lambda *_: GithubBountyConnector(client=client),
+        )
+        store = Store(tmp_path / "zero.sqlite3")
+        server = create_mcp(settings_for(tmp_path), store)
+
+        async def call(name, **kwargs):
+            return unpack(await server.call_tool(name, kwargs))
+
+        initial = await call("prepare_github_issue", issue_url=url)
+        op_id = initial["opportunity"]["id"]
+        await call("assess_opportunity", opportunity_id=op_id, request={
+            "evidence_index": 0, "source_quote": opened["body"], "confirmed_against_source": True,
+            "reward_amount": "10000", "idempotency_key": "test-github-pre-closure-assessment",
+        })
+        context = await call("get_preparation_context", opportunity_id=op_id)
+        content = {
+            "summary": "격리 테스트 초안", "checklist": ["테스트 문구 준비"], "unknowns": ["지급 여부"],
+            "draft": "격리 테스트 문구를 저장합니다.",
+            "source_quotes": [{"source_id": "evidence-0", "quote": opened["body"]}],
+        }
+        artifact = await call("save_client_preparation", request_id=context["request_id"], content=content,
+                              idempotency_key="test-github-pre-closure-artifact")
+        old_context = await call("get_preparation_context", opportunity_id=op_id)
+        await call("discover", sources=["github"])
+        assert (await call("plan", request={"opportunity_ids": [op_id]}))["items"][0]["decision"] == "review"
+
+        exact = opened | inactive
+        assert (await call("prepare_github_issue", issue_url=url))["status"] == "no_open_bounty"
+        with pytest.raises(ToolError, match="참여 준비"):
+            await call("get_preparation_context", opportunity_id=op_id)
+        indexed.append(opened)
+        await call("discover", sources=["github"])
+        assert (await call("plan", request={"opportunity_ids": [op_id]}))["items"][0]["decision"] == "blocked"
+        assert (await call("get_artifact", artifact_id=artifact["id"])) == artifact
+        assert len(store.list("assessment")) == 1
+
+        exact = opened
+        restored = await call("prepare_github_issue", issue_url=url)
+        assert restored["opportunity"]["id"] == op_id and restored["plan"]["decision"] == "review"
+        assert restored["opportunity"]["reward_amount"] == "10000"
+        with pytest.raises(ToolError, match="원문 자료가 변경"):
+            await call("save_client_preparation", request_id=old_context["request_id"], content=content,
+                       idempotency_key="test-github-save-after-reopening")
+
+
+async def test_exact_unknown_github_state_cannot_block_and_late_open_cannot_overwrite_closed(tmp_path, monkeypatch):
+    from zero_agent.connectors.github import GithubBountyConnector
+
+    url = "https://github.com/test-owner/test-repo/issues/1"
+    opened = {
+        "html_url": url, "number": 1, "title": "Isolated GitHub fixture",
+        "state": "open", "labels": [{"name": "bounty"}],
+    }
+    responses = [
+        (200, opened),
+        (502, {}),
+        (200, opened | {"state": "pending", "labels": []}),
+        (200, opened | {"state": "closed", "labels": [{}]}),
+        (200, opened | {"state": "closed", "number": 2}),
+        (200, opened),
+        (200, opened | {"state": "closed"}),
+    ]
+    earlier_started, release_earlier = asyncio.Event(), asyncio.Event()
+
+    async def respond(_request):
+        status, payload = responses.pop(0)
+        if len(responses) == 1:
+            earlier_started.set()
+            await release_earlier.wait()
+        return httpx.Response(status, json=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(
+            "zero_agent.mcp_server.GithubBountyConnector", lambda *_: GithubBountyConnector(client=client),
+        )
+        server = create_mcp(settings_for(tmp_path))
+
+        async def lookup():
+            return unpack(await server.call_tool("prepare_github_issue", {"issue_url": url}))
+
+        initial = await lookup()
+        for _ in range(4):
+            assert (await lookup())["status"] == "source_error"
+        plan_args = {"request": {"opportunity_ids": [initial["opportunity"]["id"]]}}
+        assert unpack(await server.call_tool("plan", plan_args))["items"][0]["decision"] == "review"
+        earlier_call = asyncio.create_task(lookup())
+        try:
+            await asyncio.wait_for(earlier_started.wait(), timeout=2)
+            assert (await lookup())["status"] == "no_open_bounty"
+        finally:
+            release_earlier.set()
+        assert (await earlier_call)["status"] == "no_open_bounty"
+        assert unpack(await server.call_tool("plan", plan_args))["items"][0]["decision"] == "blocked"
 
 
 async def test_empty_store_plan_is_not_a_fake_successful_workflow(tmp_path):

@@ -22,7 +22,7 @@ from .documents import (
     _sources,
 )
 from .models import Opportunity, utcnow
-from .store import Store, opportunity_revision
+from .store import GITHUB_INACTIVE_KEY, Store, opportunity_revision
 
 MAX_DATA_BYTES = 48 * 1024
 MAX_CONTENT_BYTES = 64 * 1024
@@ -235,6 +235,8 @@ class ClientPreparationService:
         with self.store.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             opportunity = _opportunity(conn, opportunity_id)
+            if opportunity.source == "github" and opportunity.metadata.get(GITHUB_INACTIVE_KEY) in ("closed", "no_bounty"):
+                raise ValueError("GitHub 원문을 다시 확인한 결과 현재 참여 준비를 진행할 수 없습니다.")
             data, source_map = _bounded_sources(opportunity)
             current_fingerprint, legacy_fingerprint = _source_fingerprints(opportunity)
             payload = {

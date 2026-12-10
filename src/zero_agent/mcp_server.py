@@ -342,22 +342,31 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
     async def prepare_github_issue(issue_url: str) -> dict:
         """공개 GitHub bounty 이슈 주소 하나로 원문 조회, 평가, 신청 준비 체크리스트를 받습니다."""
         result = await connectors["github"].fetch_issue(issue_url)
-        if not result.opportunities:
+        if result.issue_source_id is None or result.issue_status is None or result.requested_at is None:
             return {
-                "status": "source_error" if result.status == "error" else "no_open_bounty",
+                "status": "source_error",
                 "message": result.message,
                 "external_action_performed": False,
             }
-        opportunity = store.upsert_opportunity(result.opportunities[0])
+        opportunity = store.record_github_issue(
+            result.issue_source_id, result.issue_status, result.requested_at,
+            result.opportunities[0] if result.opportunities else None,
+        )
+        if opportunity is None:
+            return {
+                "status": "no_open_bounty",
+                "message": "최근 정확한 확인에서 열려 있는 bounty 이슈를 확인하지 못했습니다.",
+                "external_action_performed": False,
+            }
         request = RunRequest(opportunity_ids=[opportunity.id])
         planned = await asyncio.to_thread(Planner(settings.usd_krw).run, [opportunity], request)
         store.save_run(planned)
         return {
             "status": "prepared",
-            "source_message": result.message,
+            "source_message": "공개 원문을 확인했습니다. 보상·지급 가능성과 개인 자격은 미확인입니다.",
             "opportunity": opportunity.model_dump(mode="json", exclude={"summary", "evidence"}),
             "source_kind": opportunity.evidence[0].source_kind,
-            "source_checked_at": result.fetched_at.isoformat(),
+            "source_checked_at": opportunity.evidence[0].retrieved_at.isoformat(),
             "plan": planned.items[0].model_dump(mode="json"),
             "checklist": make_checklist(opportunity),
             "next_tool": "get_preparation_context",

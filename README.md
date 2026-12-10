@@ -172,10 +172,11 @@ uv run --frozen pytest -q
 
 ## 8. 대회 제출 자료
 
-2026-12-10 KST 확인 기준, 대회 전용 페이지와 대회 소개에 기존 참가자 작품 제출 마감이 **12월 12일 15:00 KST**로 표시된다. 규칙 탭 본문에는 이전 날짜인 12월 11일이 남아 있다. 필수 자료는 제공 양식 PDF, 5분 이내 시연 영상 링크, 공식 빌더 운영 엔드포인트다. [공식 전용 페이지](https://arena.aifactory.space/bemyagent) · [대회 소개](https://aifactory.space/ko/competitions/9323) · [공식 빌더](https://builder.be-myagent.ai/)
+2026-12-10 KST 확인 기준, 대회 전용 페이지와 대회 소개에 기존 참가자 작품 제출 마감이 **12월 12일 15:00 KST**로 표시된다. 규칙 탭 본문에는 이전 날짜인 12월 11일이 남아 있다. 필수 자료는 필수 항목을 담은 기획서 PDF(공식 양식은 참고용), 5분 이내 시연 영상 링크, 공식 빌더 운영 엔드포인트다. [공식 전용 페이지](https://arena.aifactory.space/bemyagent) · [대회 소개](https://aifactory.space/ko/competitions/9323) · [공식 빌더](https://builder.be-myagent.ai/)
 
 [제출 자료 목차](docs/submission/README.md)에는 제안서 본문, 카테캠 참고 구조와 공식 항목의 연결, 시연 대본, 재현 시나리오, 기술·데이터 사용 근거, 최종 제출 점검표를 묶었다. 실제 확보하지 못한 공식 서식·빌더 주소·영상·측정 결과는 완료로 표시하지 않는다.
 
+- [제출용 기획서 PDF](docs/submission/ZERO-MCP-proposal.pdf) · [외부 기술·자료 증빙 PDF](docs/submission/ZERO-MCP-sources.pdf) · [빌더 등록 정보와 접수 상태](docs/submission/builder-submission.md)
 - [심사 실행 가이드 및 빌더 적용 지침](docs/submission/judge-ready.md)
 - [제안서 본문](docs/submission/proposal.md)
 - [참고 양식과 구성](docs/submission/format-reference.md)

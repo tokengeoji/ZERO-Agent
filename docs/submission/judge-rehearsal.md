@@ -16,8 +16,9 @@
 ## 실행 환경
 
 ```bash
-git clone --branch be-my-agent/refined --single-branch https://github.com/tokengeoji/ZERO-Agent.git zero-mcp-contest
+git clone --branch be-my-agent/refined-demo --single-branch https://github.com/tokengeoji/ZERO-Agent.git zero-mcp-contest
 cd zero-mcp-contest
+git checkout --detach 31619c7997e3fa2050878c0c15c8dc1a866bad85
 uv sync --frozen
 uv run --frozen zero-mcp --check
 ```

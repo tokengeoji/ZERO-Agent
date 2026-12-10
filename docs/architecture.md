@@ -12,7 +12,7 @@
 
 ```mermaid
 flowchart TD
-    H["Codex / Claude Code 등 AI 호스트"] --> M["MCP 도구 23개"]
+    H["Codex / Claude Code 등 AI 호스트"] --> M["MCP 도구 24개"]
     M --> I["실제 API·직접 원문·로컬 OCR"]
     I --> O["Opportunity / Evidence"]
     O --> P["규칙 계획·금액 계산"]
@@ -38,7 +38,7 @@ flowchart TD
 | 상태 | 원문·목표·요청·문서·성과·역사 비용 원장 | `store.py` |
 | 설정 | 필요한 데이터 키·로컬 경로·HTTP 토큰 | `config.py`, `managed.py` |
 
-별도 웹앱, REST 업무 앱, 서버 LLM 실행기·모델 라우터·제공자 계정 연결은 현재 구성에 없다. 연결한 AI의 구독·모델·도구 사용 권한을 ZERO가 변경하지 않는다. 대회 빌더의 모델·전송·인증 계약은 공개 후 대조한다.
+별도 웹앱, REST 업무 앱, 서버 LLM 실행기·모델 라우터·제공자 계정 연결은 현재 구성에 없다. 연결한 AI의 구독·모델·도구 사용 권한을 ZERO가 변경하지 않는다. [빌더 등록 정보](submission/builder-submission.md)에 공개 기술 규격과 실제 운영 확인이 필요한 사항을 구분했다.
 
 ## 3. 조회부터 문서 저장까지
 

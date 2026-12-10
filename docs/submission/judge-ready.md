@@ -4,10 +4,10 @@
 
 - 코드 기준: `31619c7997e3fa2050878c0c15c8dc1a866bad85` (`be-my-agent/refined-demo`); 이 검토 브랜치는 문서만 개선한다.
 - 대시보드에서 확인한 마감: 2026-12-12 15:00 KST. 심사 12/15~18, 결과 발표 12/21 14:00. 기존 규칙 탭의 12/11 표기보다 현재 참가자 대시보드와 [전용 페이지](https://arena.aifactory.space/bemyagent), [대회 소개](https://aifactory.space/ko/competitions/9323)를 따른다.
-- 공식 서식 PDF·영상 링크(5분 이내)·빌더 운영 엔드포인트가 모두 필요하다. 12/10 대시보드상 필수 항목 0/3 제출.
-- [최신 CI](https://github.com/tokengeoji/ZERO-Agent/actions/runs/48527577139): Ubuntu와 Windows의 locked install, lint, MCP 테스트, 설치 확인 단계 성공. 304개는 최신 README의 기록이며 이 검토에서 직접 실행한 수치는 아니다.
-- [기존 리허설 MP4](https://github.com/tokengeoji/ZERO-Agent/blob/be-my-agent/refined-demo/docs/submission/zero-mcp-refined-demo.mp4): 파일 존재 확인. 영상 내용·길이·음성·공개 접근과 실제 빌더 연동 여부는 미검수.
-- 로그인된 공지/Q&A, 제공 서식, 빌더 기술 가이드 및 실제 배포 상태는 미확인. 임의의 빌더 URL·모델명·인증 설정을 제출하지 않는다.
+- 필수 항목을 담은 기획서 PDF·영상 링크(5분 이내)·빌더 운영 엔드포인트가 모두 필요하다. 12/10 대시보드상 필수 항목 0/3 제출.
+- [최신 CI](https://github.com/tokengeoji/ZERO-Agent/actions/runs/48527577139): Ubuntu와 Windows의 locked install, lint, MCP 테스트, 설치 확인 단계 성공. 실행 로그에서 Ubuntu 304개 통과, Windows 303개 통과·1개 건너뜀을 확인했다.
+- [제출용 기획서 PDF](ZERO-MCP-proposal.pdf)와 [외부 기술·자료 증빙 PDF](ZERO-MCP-sources.pdf)를 준비했다. [시연 MP4](zero-mcp-refined-demo.mp4)은 1분 48초, 무음의 SDK 실행 기록 재생이다. 공식 빌더에서 촬영한 영상은 아니다.
+- [공식 공지](https://arena.aifactory.space/bemyagent/notices/91b57fb8-a6fa-4cd8-8d01-516e4650193a), 관련 운영 답변과 빌더 가이드를 확인했다. 실제 빌더 배포와 제출 화면 저장은 미확인이다. [빌더 배포 확인 사항](builder-submission.md)
 
 ## 핵심 가치와 심사 우선순위
 

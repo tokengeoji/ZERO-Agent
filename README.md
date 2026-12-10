@@ -29,8 +29,9 @@ v0.4.0의 실행 진입점은 **`zero-mcp` 하나**다. 웹 대시보드, 별도
 Python 3.11–3.13, [uv](https://docs.astral.sh/uv/getting-started/installation/), 사용하는 AI 클라이언트가 필요하다.
 
 ```bash
-git clone https://github.com/tokengeoji/ZERO-Agent.git
+git clone --branch be-my-agent/refined-demo --single-branch https://github.com/tokengeoji/ZERO-Agent.git
 cd ZERO-Agent
+git checkout --detach 31619c7997e3fa2050878c0c15c8dc1a866bad85
 uv sync --frozen
 uv run --frozen zero-mcp --check
 ```
@@ -175,6 +176,7 @@ uv run --frozen pytest -q
 
 [제출 자료 목차](docs/submission/README.md)에는 제안서 본문, 카테캠 참고 구조와 공식 항목의 연결, 시연 대본, 재현 시나리오, 기술·데이터 사용 근거, 최종 제출 점검표를 묶었다. 실제 확보하지 못한 공식 서식·빌더 주소·영상·측정 결과는 완료로 표시하지 않는다.
 
+- [심사 실행 가이드 및 빌더 적용 지침](docs/submission/judge-ready.md)
 - [제안서 본문](docs/submission/proposal.md)
 - [참고 양식과 구성](docs/submission/format-reference.md)
 - [시연 대본](docs/submission/demo-script.md)

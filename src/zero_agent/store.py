@@ -9,11 +9,59 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from .models import Opportunity, OutcomeRequest, RunResult, utcnow
 
 # The ledger's current-day contract is KST (UTC+09:00). Do not depend on an
 # operating-system IANA database, which is absent in a default Windows install.
 KST = timezone(timedelta(hours=9), name="KST")
+_DISCOVERY_SOURCES = {"github", "gov24"}
+_ASSESSMENT_FIELDS = (
+    "reward_amount", "reward_basis", "payout_probability", "upfront_cost", "fee",
+    "human_minutes", "estimated_execution_cost_krw", "eligibility", "eligibility_reasons",
+    "automation_permission",
+)
+
+
+def opportunity_revision(opportunity: Opportunity) -> dict:
+    """Facts and provenance with only local retrieval observations removed."""
+    snapshot = opportunity.model_dump(mode="json", exclude={"created_at", "updated_at"})
+    for evidence in snapshot["evidence"]:
+        del evidence["retrieved_at"]
+    metadata = snapshot["metadata"]
+    if opportunity.source in _DISCOVERY_SOURCES:
+        metadata.pop("source_page", None)
+        metadata.pop("source_page_size", None)
+    if opportunity.source == "github" and opportunity.evidence and all(
+        item.source_kind == "public_api" and item.content_hash for item in opportunity.evidence
+    ):
+        # Search and direct issue reads can describe the same hashed public source.
+        for field in ("source_endpoint", "discovery_scope", "source_modified_at"):
+            metadata.pop(field, None)
+    return snapshot
+
+
+def _preserve_assessment(previous: Opportunity, incoming: Opportunity) -> Opportunity:
+    if "client_assessment" not in previous.metadata or "client_assessment" in incoming.metadata:
+        return incoming
+    source_before_assessment = opportunity_revision(previous)
+    metadata = source_before_assessment["metadata"]
+    metadata.pop("client_assessment")
+    metadata.pop("financial_facts_verified_by_service", None)
+    # These connector records begin with the model defaults for client-assessed terms.
+    for field in _ASSESSMENT_FIELDS:
+        source_before_assessment[field] = Opportunity.model_fields[field].get_default(call_default_factory=True)
+    if source_before_assessment != opportunity_revision(incoming):
+        return incoming
+    return incoming.model_copy(update={
+        **{field: getattr(previous, field) for field in _ASSESSMENT_FIELDS},
+        "metadata": {
+            **incoming.metadata,
+            "client_assessment": previous.metadata["client_assessment"],
+            "financial_facts_verified_by_service": False,
+        },
+    })
 
 
 class BudgetExceeded(ValueError):
@@ -81,11 +129,20 @@ class Store:
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
-                "SELECT object_id FROM source_index WHERE source=? AND source_id=?",
+                "SELECT source_index.object_id, objects.payload FROM source_index "
+                "LEFT JOIN objects ON kind='opportunity' AND id=source_index.object_id "
+                "WHERE source=? AND source_id=?",
                 (opportunity.source, opportunity.source_id),
             ).fetchone()
             if existing:
-                opportunity = opportunity.model_copy(update={"id": existing[0]})
+                opportunity = opportunity.model_copy(update={"id": existing["object_id"]})
+                if opportunity.source in _DISCOVERY_SOURCES and existing["payload"] is not None:
+                    try:
+                        previous = Opportunity.model_validate_json(existing["payload"])
+                    except ValidationError:
+                        previous = None
+                    if previous is not None:
+                        opportunity = _preserve_assessment(previous, opportunity)
             conn.execute(
                 "INSERT OR REPLACE INTO source_index VALUES (?,?,?)",
                 (opportunity.source, opportunity.source_id, opportunity.id),

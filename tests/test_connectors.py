@@ -125,6 +125,47 @@ def test_github_repos_scope_and_no_claimed_reward_from_title():
     run(scenario())
 
 
+async def test_direct_github_issue_matches_search_identity_and_ignores_unrelated_activity():
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        assert request.method == "GET"
+        if request.url.path == "/search/issues":
+            return httpx.Response(200, json={"items": [github_record()]})
+        assert str(request.url) == "https://api.github.com/repos/test-owner/test-repo/issues/1"
+        assert "Authorization" not in request.headers
+        return httpx.Response(200, json=github_record(comments=42, updated_at="2026-02-01T00:00:00Z"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        connector = GithubBountyConnector("synthetic-optional-test-key", client=client)
+        search = await connector.fetch()
+        direct = await connector.fetch_issue("https://github.com/test-owner/test-repo/issues/1")
+    candidate, = direct.opportunities
+    earlier, = search.opportunities
+    assert len(calls) == 2
+    assert candidate.id == earlier.id
+    assert candidate.evidence[0].content_hash == earlier.evidence[0].content_hash
+    assert candidate.evidence[0].source_kind == "public_api"
+    assert candidate.reward_amount is candidate.deadline is None
+    assert candidate.eligibility == "unknown"
+
+
+async def test_direct_github_issue_requires_open_bounty():
+    def respond(_request):
+        return httpx.Response(200, json=github_record(state="closed"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await GithubBountyConnector(client=client).fetch_issue("https://github.com/test-owner/test-repo/issues/1")
+    assert result.status == "ok" and result.opportunities == []
+
+
+async def test_direct_github_issue_rejects_non_github_input_without_request():
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail("unexpected request"))) as client:
+        result = await GithubBountyConnector(client=client).fetch_issue("https://example.org/test-owner/test-repo/issues/1")
+    assert result.status == "error" and result.opportunities == []
+
+
 def test_github_discovers_public_repositories_without_setup_or_token():
     async def scenario():
         def respond(request):

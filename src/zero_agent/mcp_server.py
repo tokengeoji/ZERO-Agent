@@ -129,7 +129,8 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
         "ZERO MCP",
         instructions=(
             "이 서버는 MCP 전용이며 추론 담당은 연결한 AI 클라이언트입니다. 별도 LLM 키 없이 "
-            "prepare_workspace와 run_goal을 사용하세요. run_goal은 공개 자료를 "
+            "prepare_workspace를 사용할 수 있습니다. 사용자가 공개 GitHub bounty 이슈 주소를 주면 "
+            "prepare_github_issue와 그 결과의 next_arguments를 사용하세요. run_goal은 공개 자료를 "
             "조회하고 조건 평가·체크리스트를 저장합니다. client_next_steps의 실제 ID로 "
             "get_preparation_context를 호출하세요. client_next_steps는 초기 제안이며 완료 상태를 추적하지 않습니다. "
             "context의 existing_artifacts가 있으면 get_artifact로 읽고 기존 문서·검토를 재사용하세요. "
@@ -195,6 +196,7 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
             "status": "ready",
             "capabilities": {
                 "public_github_discovery": "available_not_yet_fetched",
+                "public_github_issue_preparation": True,
                 "local_planner": True,
                 "checklists_and_calendars": True,
                 "client_preparation_and_review": True,
@@ -335,6 +337,33 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
         }
         store.put("discovery", report["id"], report)
         return report
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
+    async def prepare_github_issue(issue_url: str) -> dict:
+        """공개 GitHub bounty 이슈 주소 하나로 원문 조회, 평가, 신청 준비 체크리스트를 받습니다."""
+        result = await connectors["github"].fetch_issue(issue_url)
+        if not result.opportunities:
+            return {
+                "status": "source_error" if result.status == "error" else "no_open_bounty",
+                "message": result.message,
+                "external_action_performed": False,
+            }
+        opportunity = store.upsert_opportunity(result.opportunities[0])
+        request = RunRequest(opportunity_ids=[opportunity.id])
+        planned = await asyncio.to_thread(Planner(settings.usd_krw).run, [opportunity], request)
+        store.save_run(planned)
+        return {
+            "status": "prepared",
+            "source_message": result.message,
+            "opportunity": opportunity.model_dump(mode="json", exclude={"summary", "evidence"}),
+            "source_kind": opportunity.evidence[0].source_kind,
+            "source_checked_at": result.fetched_at.isoformat(),
+            "plan": planned.items[0].model_dump(mode="json"),
+            "checklist": make_checklist(opportunity),
+            "next_tool": "get_preparation_context",
+            "next_arguments": {"opportunity_id": opportunity.id, "mode": "draft"},
+            "external_action_performed": False,
+        }
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
     async def plan(request: RunRequest) -> dict:

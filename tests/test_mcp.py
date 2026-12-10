@@ -119,6 +119,31 @@ async def test_invalid_discovery_arguments_fail_before_network(tmp_path):
         await server.call_tool("discover", {"sources": ["arbitrary-website"]})
 
 
+async def test_prepare_public_github_issue_through_mcp(tmp_path, monkeypatch):
+    from zero_agent.connectors.github import GithubBountyConnector
+
+    url = "https://github.com/test-owner/test-repo/issues/1"
+    response = {
+        "html_url": url, "title": "Synthetic bounty fixture, not an actual offer",
+        "body": "This is a test fixture.", "state": "open", "labels": [{"name": "bounty"}],
+    }
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=response))) as client:
+        monkeypatch.setattr(
+            "zero_agent.mcp_server.GithubBountyConnector", lambda *_: GithubBountyConnector(client=client),
+        )
+        server = create_mcp(settings_for(tmp_path))
+        result = unpack(await server.call_tool("prepare_github_issue", {"issue_url": url}))
+        assert result["status"] == "prepared"
+        assert result["source_kind"] == "public_api"
+        assert result["plan"]["decision"] == "review" and result["plan"]["estimated_net_krw"] is None
+        assert url in result["checklist"]
+        assert result["next_tool"] == "get_preparation_context"
+        context = unpack(await server.call_tool(result["next_tool"], result["next_arguments"]))
+        assert context["existing_artifacts"] == []
+        assert context["request_id"]
+        assert result["external_action_performed"] is False
+
+
 async def test_empty_store_plan_is_not_a_fake_successful_workflow(tmp_path):
     server = create_mcp(settings_for(tmp_path))
     with pytest.raises(ToolError, match="실제 원문"):

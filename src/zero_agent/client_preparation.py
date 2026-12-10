@@ -22,7 +22,7 @@ from .documents import (
     _sources,
 )
 from .models import Opportunity, utcnow
-from .store import Store
+from .store import Store, opportunity_revision
 
 MAX_DATA_BYTES = 48 * 1024
 MAX_CONTENT_BYTES = 64 * 1024
@@ -82,9 +82,9 @@ def _opportunity(conn: sqlite3.Connection, opportunity_id: str) -> Opportunity:
         raise ValueError("저장된 기회 자료 형식을 확인할 수 없습니다.") from None
 
 
-def _source_fingerprint(opportunity: Opportunity) -> str:
-    # Hash the full record, including updates to source URLs/metadata; never return those raw fields.
-    return _digest(opportunity.model_dump(mode="json"))
+def _source_fingerprints(opportunity: Opportunity) -> tuple[str, str]:
+    # Older documents stored the full-record hash. Accept it only for an unchanged snapshot.
+    return _digest(opportunity_revision(opportunity)), _digest(opportunity.model_dump(mode="json"))
 
 
 def _bounded_sources(opportunity: Opportunity) -> tuple[dict, dict[str, str]]:
@@ -200,7 +200,7 @@ class ClientPreparationService:
     @staticmethod
     def _check_source(conn, request: dict) -> None:
         current = _opportunity(conn, request["opportunity_id"])
-        if _source_fingerprint(current) != request["source_fingerprint"]:
+        if request["source_fingerprint"] not in _source_fingerprints(current):
             raise ValueError("원문 자료가 변경되었습니다. 최신 자료로 준비 요청을 다시 만드세요.")
 
     @staticmethod
@@ -236,18 +236,19 @@ class ClientPreparationService:
             conn.execute("BEGIN IMMEDIATE")
             opportunity = _opportunity(conn, opportunity_id)
             data, source_map = _bounded_sources(opportunity)
+            current_fingerprint, legacy_fingerprint = _source_fingerprints(opportunity)
             payload = {
                 "opportunity_id": opportunity.id, "mode": mode,
-                "source_fingerprint": _source_fingerprint(opportunity),
+                "source_fingerprint": current_fingerprint,
                 "DATA": data, "source_map": source_map,
             }
             rows = conn.execute(
                 "SELECT id,payload FROM objects WHERE kind='artifact' "
                 "AND json_extract(payload,'$.kind')='client_assistance' "
                 "AND json_extract(payload,'$.opportunity_id')=? "
-                "AND json_extract(payload,'$.source_fingerprint')=? "
+                "AND json_extract(payload,'$.source_fingerprint') IN (?,?) "
                 "AND json_extract(payload,'$.mode')=? ORDER BY created_at DESC,id LIMIT 5",
-                (opportunity.id, payload["source_fingerprint"], mode),
+                (opportunity.id, current_fingerprint, legacy_fingerprint, mode),
             ).fetchall()
             existing_artifacts = [
                 {"id": row["id"], "status": json.loads(row["payload"])["status"], "next_tool": "get_artifact"}

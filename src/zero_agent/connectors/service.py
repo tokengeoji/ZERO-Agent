@@ -63,6 +63,7 @@ async def get_json(
     headers: dict[str, str],
     params: dict[str, str | int],
     client: httpx.AsyncClient | None,
+    trust_environment: bool = False,
 ) -> dict[str, Any]:
     """No redirects, no retries, bounded response, no credential-bearing error text."""
     async def request(http: httpx.AsyncClient) -> dict[str, Any]:
@@ -85,7 +86,7 @@ async def get_json(
 
     if client is not None:
         return await request(client)
-    async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as owned:
+    async with httpx.AsyncClient(follow_redirects=False, trust_env=trust_environment) as owned:
         return await request(owned)
 
 

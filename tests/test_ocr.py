@@ -75,3 +75,10 @@ def test_ocr_timeout_returns_error_without_exception_text(monkeypatch):
     monkeypatch.setitem(sys.modules, "pytesseract", SimpleNamespace(get_languages=lambda **_: ["eng"], image_to_string=timeout))
     result = extract_redacted_text(image_bytes(), language="eng")
     assert result.status == "error" and "private" not in result.model_dump_json()
+
+
+def test_text_only_installation_returns_actionable_alternative(monkeypatch):
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    result = extract_redacted_text(b"test")
+    assert result.status == "not_available"
+    assert "add_opportunity" in result.message

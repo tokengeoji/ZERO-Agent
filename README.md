@@ -29,8 +29,9 @@ v0.4.0의 실행 진입점은 **`zero-mcp` 하나**다. 웹 대시보드, 별도
 Python 3.11–3.13, [uv](https://docs.astral.sh/uv/getting-started/installation/), 사용하는 AI 클라이언트가 필요하다.
 
 ```bash
-git clone https://github.com/tokengeoji/ZERO-Agent.git
+git clone --branch be-my-agent/refined-demo --single-branch https://github.com/tokengeoji/ZERO-Agent.git
 cd ZERO-Agent
+git checkout --detach 31619c7997e3fa2050878c0c15c8dc1a866bad85
 uv sync --frozen
 uv run --frozen zero-mcp --check
 ```
@@ -84,7 +85,9 @@ uv run --frozen zero-mcp --print-config
 | 실행·결과 재사용 | 목표 체크포인트, 멱등 저장, 기존 결과 조회 | 서버 단계 재개와 개별 저장의 중복 방지 |
 | 성과·비용 기록 | 사용자가 신고한 성과 조회, 비용 측정 범위 표시 | 입금 자동 검증 아님, 호스트 비용 미확인 |
 
-[23개 MCP 도구 전체](docs/mcp.md) · [입력·판단·OCR 계약](docs/intake.md) · [문서 저장·검토 계약](docs/client-preparation.md)
+[24개 MCP 도구 전체](docs/mcp.md) · [입력·판단·OCR 계약](docs/intake.md) · [문서 저장·검토 계약](docs/client-preparation.md)
+
+공개 GitHub 과업 주소가 있다면 **“이 이슈 원문을 확인하고, 내 자격에서 아직 확인할 조건과 준비 메모를 정리해 줘”**라고 요청한다. `prepare_github_issue`는 공개 원문, 조건 평가와 체크리스트를 제공한다. `prepare_draft=true`로 호출하면 AI 작성에 필요한 자료를 바로 받거나, 같은 원문으로 저장한 문서를 읽어 이어갈 수 있다. [심사 재현 절차](docs/submission/judge-rehearsal.md)
 
 ### 호스트 AI와 서버의 역할
 
@@ -124,7 +127,7 @@ ZERO의 현재 서버 모델 호출은 0회다. 연결한 AI의 구독료·토�
 
 설정 계약은 [.env.example](.env.example)에 있다. 서버가 읽는 API 키와 자료는 Git·기획서·영상에 넣지 않는다.
 
-OCR은 Tesseract 및 한국어·영어 학습 데이터가 필요하다. 없으면 `not_available`을 반환하며 텍스트 등록은 계속 사용할 수 있다. 원본 이미지를 외부 VLM으로 보내지 않는다.
+공모전 컨테이너는 텍스트 공고를 처리하며 이미지 OCR 의존성을 설치하지 않는다. 개인 환경에서 OCR을 추가하려면 `uv sync --frozen --extra ocr`와 Tesseract 및 한국어·영어 학습 데이터가 필요하다. 없으면 `not_available`을 반환하며 텍스트 등록은 계속 사용할 수 있다. 원본 이미지를 외부 VLM으로 보내지 않는다.
 
 ```bash
 # 선택: 로컬 HTTP MCP
@@ -142,7 +145,7 @@ Docker Compose도 웹 대신 HTTP MCP를 실행한다. `docker compose up --buil
 
 ```text
 src/zero_agent/
-  mcp_server.py          MCP 23도구·stdio/HTTP·운영 명령
+  mcp_server.py          MCP 24도구·stdio/HTTP·운영 명령
   intake.py              원문 등록·판단 기록·사용자 성과·OCR 입력
   goals.py               조회·계획·로컬 문서·서버 단계 재개
   client_preparation.py  호스트 문서 맥락·버전·인용·멱등 저장
@@ -163,7 +166,7 @@ uv run --frozen ruff check .
 uv run --frozen pytest -q
 ```
 
-2026-12-02 Linux 새 설치에서 **284개 테스트·Ruff를 통과**했다. 실제 응답 3건의 MCP 재생 흐름도 확인했다. 이 환경의 직접 GitHub 조회는 연결 오류였으며, 실제 Codex·Claude Code와 대회 빌더 실행은 아직 확인하지 못했다.
+2026-12-10 KST에 잠금 파일로 새 환경을 설치해 테스트 **304개**와 Ruff를 통과했다. 공개 GitHub 검색과 특정 이슈 조회의 검증 절차는 [심사 재현 절차](docs/submission/judge-rehearsal.md)에 있다. 초기 코드의 테스트와 응답 재생 결과는 [검증 기록](docs/verification.md)에 보관한다.
 
 [검증 기록](docs/verification.md)은 SDK 통신·자동 테스트·실제 응답 재생·실호스트·빌더·실수익을 구분한다. 테스트 fixture는 격리된 임시 DB에만 사용하며 실제 운영 자료를 채우지 않는다. 이전 버전의 테스트 수를 현재 버전 결과로 재사용하지 않는다.
 
@@ -171,8 +174,11 @@ uv run --frozen pytest -q
 
 2026-12-11 KST 확인 기준 마감은 **12월 12일(토) 15:00 KST**다. 공식 빌더에 배포한 운영 엔드포인트, 기획서 PDF, 5분 이내 실제 시연 영상이 필수다. 공식 참고 양식과 다른 형식의 PDF도 필수 내용이 모두 있으면 허용된다. [마감 연장 공지](https://arena.aifactory.space/bemyagent/notices/91b57fb8-a6fa-4cd8-8d01-516e4650193a) · [양식 안내](https://arena.aifactory.space/bemyagent/notices/57cee8fc-cc17-416a-8d8d-b62a33554801) · [빌더 MCP 가이드](https://docs.be-myagent.ai/provider-guide/flow/editor/mcp)
 
-[제출 자료 목차](docs/submission/README.md)에는 제안서 본문, 카테캠 참고 구조와 공식 항목의 연결, 시연 대본, 재현 시나리오, 기술·데이터 사용 근거, 최종 제출 점검표를 묶었다. 실제 확보하지 못한 공식 서식·빌더 주소·영상·측정 결과는 완료로 표시하지 않는다.
 
+[제출 자료 목차](docs/submission/README.md)에는 제안서 본문, 카테캠 참고 구조와 공식 항목의 연결, 시연 대본, 재현 시나리오, 기술·데이터 사용 근거, 최종 제출 점검표를 묶었다. 시연 영상은 공개된 SDK 실행 기록이며 공식 접수 상태는 팀 제출 페이지에서 확인한다.
+
+- [제출용 기획서 PDF](docs/submission/ZERO-MCP-proposal.pdf) · [외부 기술·자료 증빙 PDF](docs/submission/ZERO-MCP-sources.pdf) · [빌더 등록 정보와 접수 상태](docs/submission/builder-submission.md)
+- [심사 실행 가이드 및 빌더 적용 지침](docs/submission/judge-ready.md)
 - [제안서 본문](docs/submission/proposal.md)
 - [참고 양식과 구성](docs/submission/format-reference.md)
 - [시연 대본](docs/submission/demo-script.md)

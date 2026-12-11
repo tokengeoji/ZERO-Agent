@@ -16,6 +16,7 @@ from zero_agent.client_preparation import (
     ClientPreparationService,
 )
 from zero_agent.documents import AssistanceContent, ReviewContent
+from zero_agent.intake import AssessmentRequest, IntakeService
 from zero_agent.models import Evidence, Opportunity
 from zero_agent.store import Store
 
@@ -62,6 +63,108 @@ def saved(service, opportunity):
     request = service.prepare(opportunity.id)
     artifact = service.save(request["request_id"], assistance(), "isolated-draft-key")
     return request, artifact
+
+
+@pytest.fixture
+def evaluated_discovery(store, opportunity):
+    snapshot = opportunity.model_copy(update={
+        "id": "discovery-test-isolated",
+        "source": "github",
+        "source_id": "isolated-tests/grants/issues/1",
+        "evidence": [opportunity.evidence[0].model_copy(update={
+            "excerpt": "재학증명서를 제출합니다. 테스트 지원액 10,000원.",
+            "source_kind": "public_api",
+            "content_hash": "a" * 64,
+        })],
+        "metadata": {
+            "source_page": 1, "source_page_size": 20, "source_modified_at": "fixture-v1",
+            "source_endpoint": "https://api.github.com/search/issues",
+            "discovery_scope": "public_github", "source_kind_note": "테스트용 공개 이슈 출처",
+        },
+    })
+    store.upsert_opportunity(snapshot)
+    assessment = IntakeService(store).assess(snapshot.id, AssessmentRequest(
+        idempotency_key="test-only-assessment-10k",
+        evidence_index=0, source_quote="테스트 지원액 10,000원.", confirmed_against_source=True,
+        reward_amount="10000", eligibility="eligible", eligibility_reason="격리 테스트에서 확인한 자격입니다.",
+    ))
+    return snapshot, assessment
+
+
+def test_public_issue_refresh_through_another_endpoint_reuses_preparation_and_review(
+    service, store, evaluated_discovery,
+):
+    discovered, assessed = evaluated_discovery
+    _, artifact = saved(service, discovered)
+    pending_draft = service.prepare(discovered.id)
+    pending_review = service.review_context(artifact["id"])
+    fetched_at = discovered.updated_at + timedelta(minutes=5)
+    refreshed = store.upsert_opportunity(discovered.model_copy(update={
+        "created_at": fetched_at, "updated_at": fetched_at,
+        "evidence": [discovered.evidence[0].model_copy(update={"retrieved_at": fetched_at})],
+        "metadata": {
+            **discovered.metadata, "source_page": None, "source_modified_at": "fixture-v2",
+            "source_endpoint": "https://api.github.com/repos/isolated-tests/grants/issues/1",
+            "discovery_scope": "public_github_issue",
+        },
+    }))
+
+    assert refreshed.evidence[0].retrieved_at == fetched_at and refreshed.metadata["source_page"] is None
+    assert refreshed.metadata["discovery_scope"] == "public_github_issue"
+    assert str(refreshed.reward_amount) == assessed["reward_amount"]
+    assert refreshed.eligibility == "eligible"
+    assert refreshed.metadata["client_assessment"] == assessed["metadata"]["client_assessment"]
+    references = service.prepare(discovered.id)["existing_artifacts"]
+    assert [ref["id"] for ref in references] == [artifact["id"]]
+    new_draft = service.save(pending_draft["request_id"], assistance(), "save-after-public-rediscovery")
+    checked = service.save_review(pending_review["request_id"], review(), "review-after-public-rediscovery")
+    assert new_draft["status"] == "needs_review" and checked["status"] == "client_reviewed"
+
+
+@pytest.mark.parametrize(
+    "changed_term", ["excerpt", "source_url", "reward_amount", "deadline", "evidence_digest", "source_kind_note"],
+)
+def test_material_public_source_change_hides_preparations_and_clears_previous_assessment(
+    service, store, evaluated_discovery, changed_term,
+):
+    discovered, _ = evaluated_discovery
+    _, artifact = saved(service, discovered)
+    pending_draft = service.prepare(discovered.id)
+    pending_review = service.review_context(artifact["id"])
+    changes = {
+        "excerpt": {"evidence": [discovered.evidence[0].model_copy(update={
+            "excerpt": "재학증명서를 제출합니다. 테스트 지원액 20,000원.",
+        })]},
+        "source_url": {"source_url": "https://example.org/changed-test-source"},
+        "reward_amount": {"reward_amount": "20000", "reward_basis": "source_stated"},
+        "deadline": {"deadline": discovered.created_at + timedelta(days=3)},
+        "evidence_digest": {"evidence": [discovered.evidence[0].model_copy(update={"content_hash": "b" * 64})]},
+        "source_kind_note": {"metadata": {**discovered.metadata, "source_kind_note": "테스트 출처의 새 조건"}},
+    }
+    changed = Opportunity.model_validate({**discovered.model_dump(), **changes[changed_term]})
+    refreshed = store.upsert_opportunity(changed)
+
+    assert refreshed.eligibility == "unknown"
+    assert "client_assessment" not in refreshed.metadata
+    assert service.prepare(discovered.id)["existing_artifacts"] == []
+    assert store.get("artifact", artifact["id"]) == artifact
+    with pytest.raises(ValueError, match="원문 자료가 변경"):
+        service.save(pending_draft["request_id"], assistance(), "save-after-material-source-change")
+    with pytest.raises(ValueError, match="원문 자료가 변경"):
+        service.save_review(pending_review["request_id"], review(), "review-after-material-source-change")
+
+
+def test_existing_full_record_fingerprint_remains_usable_for_same_snapshot(
+    service, store, opportunity, monkeypatch,
+):
+    with monkeypatch.context() as old_version:
+        old_version.setattr(client_module, "opportunity_revision", lambda item: item.model_dump(mode="json"))
+        _, artifact = saved(service, opportunity)
+        pending = service.prepare(opportunity.id)
+    assert [ref["id"] for ref in service.prepare(opportunity.id)["existing_artifacts"]] == [artifact["id"]]
+    assert service.review_context(artifact["id"])["artifact_id"] == artifact["id"]
+    assert service.save(pending["request_id"], assistance(), "save-pending-legacy-request")["status"] == "needs_review"
+    assert len(store.list("artifact")) == 2
 
 
 def test_entire_host_flow_needs_no_keys_and_never_calls_network_or_model(
@@ -172,7 +275,7 @@ def test_invented_or_wrong_source_quote_is_rejected_without_artifact(service, st
     assert store.list("artifact") == [] and store.outcomes() == []
 
 
-def test_full_source_fingerprint_detects_changes_even_to_excluded_metadata(service, store, opportunity):
+def test_source_revision_detects_changes_to_metadata_omitted_from_context(service, store, opportunity):
     context = service.prepare(opportunity.id)
     store.upsert_opportunity(opportunity.model_copy(update={"metadata": {"version": "changed-test-source"}}))
     with pytest.raises(ValueError, match="원문 자료가 변경"):

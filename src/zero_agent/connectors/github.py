@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -12,7 +14,84 @@ from zero_agent.models import ConnectorResult, Evidence, Opportunity, utcnow
 from .service import ConnectorDataError, content_hash, failure_message, get_json, stable_id, text_field, validate_page
 
 ENDPOINT = "https://api.github.com/search/issues"
+API_ROOT = "https://api.github.com"
 REPO_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}\Z")
+ISSUE_NUMBER = re.compile(r"[1-9][0-9]{0,17}\Z")
+HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+
+class GithubIssueResult(ConnectorResult):
+    issue_source_id: str | None = None
+    issue_status: Literal["open", "closed", "no_bounty"] | None = None
+    requested_at: datetime | None = None
+
+
+def _issue_parts(url: str) -> tuple[str, str]:
+    if len(url) > 256:
+        raise ConnectorDataError("invalid GitHub issue URL")
+    parsed = urlsplit(url)
+    parts = parsed.path.removeprefix("/").split("/")
+    repository = "/".join(parts[:2])
+    if (parsed.scheme != "https" or parsed.netloc.casefold() != "github.com" or parsed.query
+            or parsed.fragment or len(parts) != 4 or parts[2] != "issues"
+            or not REPO_PATTERN.fullmatch(repository) or parts[1] in {".", ".."}
+            or not ISSUE_NUMBER.fullmatch(parts[3])):
+        raise ConnectorDataError("invalid GitHub issue URL")
+    return repository, parts[3]
+
+
+def github_issue_source_id(issue_url: str) -> str | None:
+    """Return the canonical local identifier for a valid public issue URL."""
+    try:
+        repository, number = _issue_parts(issue_url)
+    except ValueError:
+        return None
+    return f"{repository}/issues/{number}".casefold()
+
+
+def _label_names(row: dict, *, strict: bool = False) -> list[str]:
+    labels = row.get("labels")
+    if not isinstance(labels, list):
+        raise ConnectorDataError("missing label list")
+    names = [label.get("name", "") if isinstance(label, dict) else label for label in labels]
+    if strict and any(not isinstance(name, str) or not name.strip() for name in names):
+        raise ConnectorDataError("invalid exact issue label")
+    return [name for name in names if isinstance(name, str)]
+
+
+def _opportunity(
+    row: dict,
+    repository: str,
+    number: str,
+    labels: list[str],
+    retrieved: datetime,
+    *,
+    endpoint: str,
+    page: int | None,
+    scope: str,
+) -> Opportunity:
+    title = text_field(row, "title", required=True)
+    body = text_field(row, "body")
+    link = f"https://github.com/{repository}/issues/{number}"
+    source_id = f"{repository}/issues/{number}".casefold()
+    evidence_hash = content_hash({
+        "source_id": source_id,
+        "title": title,
+        "body": body,
+        "state": "open",
+        "labels": sorted(name.casefold() for name in labels),
+    })
+    return Opportunity(
+        id=stable_id("github", source_id), source="github", source_id=source_id,
+        kind="bounty", title=title[:300], summary=body[:12000], source_url=link,
+        evidence=[Evidence(url=link, title=title[:300], retrieved_at=retrieved,
+                           excerpt=body[:12000], source_kind="public_api", content_hash=evidence_hash)],
+        metadata={"repository": repository, "issue_number": int(number), "labels": labels,
+                  "source_endpoint": endpoint, "source_page": page, "discovery_scope": scope,
+                  "source_modified_at": text_field(row, "updated_at"), "bounty_verified": False,
+                  "source_kind_note": "bounty 라벨은 지급 약속 또는 AI 사용 허가를 증명하지 않습니다."},
+        created_at=retrieved, updated_at=retrieved,
+    )
 
 
 class GithubBountyConnector:
@@ -37,7 +116,7 @@ class GithubBountyConnector:
             raise ValueError("keyword must be at most 200 characters")
         if page * per_page > 1000:
             raise ValueError("GitHub search supports at most the first 1000 results")
-        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+        headers = dict(HEADERS)
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
         scope = " ".join(f"repo:{repo}" for repo in self._repos) if self._repos else "is:public"
@@ -46,7 +125,7 @@ class GithubBountyConnector:
             payload = await get_json(
                 ENDPOINT, headers=headers,
                 params={"q": query, "per_page": per_page, "page": page, "sort": "updated", "order": "desc"},
-                client=self._client,
+                client=self._client, trust_environment=not self._token,
             )
             rows = payload.get("items")
             if not isinstance(rows, list) or len(rows) > 1000:
@@ -63,41 +142,23 @@ class GithubBountyConnector:
                     skipped += 1
                     continue
                 title = text_field(row, "title", required=True)
-                link = text_field(row, "html_url", required=True)
-                parsed = urlsplit(link)
-                parts = parsed.path.strip("/").split("/")
-                if (parsed.scheme != "https" or parsed.netloc.lower() != "github.com" or parsed.query
-                    or parsed.fragment or len(parts) != 4 or parts[2] != "issues" or not parts[3].isdigit()
-                    or not REPO_PATTERN.fullmatch("/".join(parts[:2]))
-                    or parts[1] in {".", ".."}
-                    or (allowlist and "/".join(parts[:2]).casefold() not in allowlist)):
+                repository, number = _issue_parts(text_field(row, "html_url", required=True))
+                if allowlist and repository.casefold() not in allowlist:
                     raise ConnectorDataError("source is outside configured repositories")
-                labels = row.get("labels")
-                if not isinstance(labels, list):
-                    raise ConnectorDataError("missing label list")
-                names = [label.get("name", "") if isinstance(label, dict) else label for label in labels]
-                if not any(isinstance(name, str) and name.casefold() == "bounty" for name in names):
+                names = _label_names(row)
+                if not any(name.casefold() == "bounty" for name in names):
                     skipped += 1
                     continue
                 body = text_field(row, "body")
                 if keyword.strip().casefold() not in f"{title}\n{body}".casefold():
                     continue
-                source_id = "/".join(parts).casefold()
+                source_id = f"{repository}/issues/{number}".casefold()
                 if source_id in seen:
                     continue
                 seen.add(source_id)
-                opportunities.append(Opportunity(
-                    id=stable_id("github", source_id), source="github", source_id=source_id,
-                    kind="bounty", title=title[:300], summary=body[:12000], source_url=link,
-                    evidence=[Evidence(url=link, title=title[:300], retrieved_at=retrieved,
-                                       excerpt=body[:12000], source_kind="public_api", content_hash=content_hash(row))],
-                    metadata={"repository": "/".join(parts[:2]), "issue_number": int(parts[3]),
-                              "labels": [name for name in names if isinstance(name, str)],
-                              "source_endpoint": ENDPOINT, "source_page": page,
-                              "discovery_scope": "configured_repositories" if self._repos else "public_github",
-                              "source_modified_at": text_field(row, "updated_at"),
-                              "bounty_verified": False, "source_kind_note": "bounty 라벨은 지급 약속 또는 AI 사용 허가를 증명하지 않습니다."},
-                    created_at=retrieved, updated_at=retrieved,
+                opportunities.append(_opportunity(
+                    row, repository, number, names, retrieved, endpoint=ENDPOINT, page=page,
+                    scope="configured_repositories" if self._repos else "public_github",
                 ))
             incomplete = payload.get("incomplete_results") is True
             scope_label = "지정한 저장소" if self._repos else "공개 GitHub 저장소 전체 검색"
@@ -110,3 +171,42 @@ class GithubBountyConnector:
             return ConnectorResult(source="github", status="ok", opportunities=opportunities, fetched_at=retrieved, message=message)
         except (httpx.HTTPError, ValueError, TypeError) as exc:
             return ConnectorResult(source="github", status="error", message=failure_message(exc))
+
+    async def fetch_issue(self, issue_url: str) -> GithubIssueResult:
+        """Read only the public issue at the supplied GitHub URL."""
+        try:
+            repository, number = _issue_parts(issue_url)
+        except ValueError:
+            return GithubIssueResult(source="github", status="error",
+                                     message="https://github.com/소유자/저장소/issues/번호 형식의 이슈 주소를 입력하세요.")
+        endpoint = f"{API_ROOT}/repos/{repository}/issues/{number}"
+        requested_at = utcnow()
+        try:
+            row = await get_json(endpoint, headers=HEADERS, params={}, client=self._client, trust_environment=True)
+            actual = _issue_parts(text_field(row, "html_url", required=True))
+            if actual[0].casefold() != repository.casefold() or actual[1] != number:
+                raise ConnectorDataError("GitHub returned another issue")
+            if "pull_request" in row or row.get("state") not in ("open", "closed"):
+                raise ConnectorDataError("GitHub returned an unknown issue state")
+            if "number" in row and (type(row["number"]) is not int or row["number"] != int(number)):
+                raise ConnectorDataError("GitHub returned another issue number")
+            text_field(row, "title", required=True)
+            labels = _label_names(row, strict=True)
+            now = utcnow()
+            if row["state"] == "closed" or "bounty" not in {n.casefold() for n in labels}:
+                return GithubIssueResult(
+                    source="github", status="ok", fetched_at=now, requested_at=requested_at,
+                    issue_source_id=f"{actual[0]}/issues/{number}".casefold(),
+                    issue_status="closed" if row["state"] == "closed" else "no_bounty",
+                    message="열려 있는 bounty 라벨 이슈만 보상 후보로 저장합니다.",
+                )
+            opportunity = _opportunity(
+                row, *actual, labels, now, endpoint=endpoint, page=None, scope="public_github_issue",
+            )
+            return GithubIssueResult(
+                source="github", status="ok", opportunities=[opportunity], fetched_at=now, requested_at=requested_at,
+                issue_source_id=opportunity.source_id, issue_status="open",
+                message="공개 원문을 읽었습니다. 보상·지급 가능성과 개인 자격은 미확인입니다.",
+            )
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            return GithubIssueResult(source="github", status="error", message=failure_message(exc))

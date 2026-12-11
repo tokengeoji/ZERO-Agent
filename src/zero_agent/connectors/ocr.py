@@ -8,8 +8,6 @@ import shutil
 import warnings
 from typing import Literal
 
-from PIL import Image, ImageOps, UnidentifiedImageError
-
 from zero_agent.models import StrictModel
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -55,6 +53,11 @@ def extract_redacted_text(image_bytes: bytes, language: str = "kor+eng") -> OcrR
         return OcrResult(status="error", language=language, message="이미지는 비어 있지 않은 5 MiB 이하 PNG/JPEG이어야 합니다.")
     if not re.fullmatch(r"[a-z_]+(?:\+[a-z_]+)*", language) or len(language) > 40:
         return OcrResult(status="error", message="지원하지 않는 OCR 언어 설정입니다.")
+    try:
+        from PIL import Image, ImageOps, UnidentifiedImageError
+    except ImportError:
+        return OcrResult(status="not_available", language=language,
+                         message="이 환경에서는 이미지 OCR을 설치하지 않았습니다. 공고 텍스트를 add_opportunity로 등록하세요.")
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)

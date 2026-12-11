@@ -19,6 +19,7 @@ from zero_agent.models import (
     RunResult,
     utcnow,
 )
+from zero_agent.store import GITHUB_INACTIVE_KEY
 
 
 class _State(TypedDict):
@@ -126,6 +127,12 @@ class Planner:
                 )
             if opportunity.deadline is not None and opportunity.deadline <= state["now"]:
                 blocked.append("마감 시간이 지났습니다.")
+            if opportunity.source == "github":
+                observed = opportunity.metadata.get(GITHUB_INACTIVE_KEY)
+                if observed == "closed":
+                    blocked.append("공개 GitHub 원문을 다시 확인한 결과 이슈가 닫혔습니다.")
+                elif observed == "no_bounty":
+                    blocked.append("공개 GitHub 원문을 다시 확인한 결과 bounty 라벨이 없습니다.")
             if opportunity.eligibility == "ineligible":
                 blocked.append("기록된 참가·환급 자격이 충족되지 않습니다.")
             elif opportunity.eligibility != "eligible" or not any(

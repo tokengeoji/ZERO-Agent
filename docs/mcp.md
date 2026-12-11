@@ -26,6 +26,12 @@ uv run --frozen zero-mcp --print-config
 
 > 오늘 준비할 수 있는 공개 과업을 찾아줘. 미확인 조건을 그대로 표시하고, 원문을 근거로 참여 준비 문서를 작성·검토해서 저장해줘. 이미 저장한 결과가 있으면 먼저 읽고 이어서 진행해줘.
 
+특정 공개 GitHub 이슈를 검토할 때는 `prepare_github_issue({"issue_url": "https://github.com/소유자/저장소/issues/번호"})`를 사용한다. 공개 API에서 열려 있는 `bounty` 라벨 이슈를 읽고 원문과 연결된 평가 및 체크리스트를 반환한다. 기본 호출은 `next_tool`과 `next_arguments`로 초안 준비 단계를 안내한다.
+
+초안도 필요하면 `prepare_draft=true`를 함께 전달한다. 새 문서의 `preparation`에는 작성 자료, 스키마와 요청 ID가 들어 있다. 호스트 AI가 문서를 작성한 뒤 `next_arguments`의 요청 ID에 `content`와 `idempotency_key`를 더해 저장한다. 같은 원문으로 아직 저장하지 않은 요청이 유효하면 같은 요청을 돌려주며, 저장본이 있으면 `get_artifact`로 이동한다. 원문·출처·보상 조건이 실제로 바뀌면 새 맥락을 제공한다.
+
+조회가 실패하면 `source_error`를 반환한다. `cached_history`가 있으면 이전에 확인한 원문 시각과 문서 참조를 제공한다. 현재 참여 여부가 미확인인 상태에서 과거에 쓴 문서를 읽는 데 사용할 수 있다.
+
 1. `prepare_workspace()`는 사용할 수 있는 도구 범위를 알려 준다. 추가 모델 연결이나 네트워크 요청을 하지 않는다.
 2. `run_goal({"request": {}})`은 공개 GitHub 자료를 조회하고 저장된 자료와 함께 조건을 평가한다. 정부24 키가 있고 조회를 선택하면 해당 목록도 수집한다. 선택된 항목의 체크리스트와 확인된 마감 일정을 저장한다.
 3. `client_next_steps`에 실제 후보 ID와 `get_preparation_context` 인자가 담긴다. 이 목록은 `initial_suggestions`이며 호스트 AI의 진행 상태를 추적하는 큐가 아니다.
@@ -53,6 +59,7 @@ uv run --frozen zero-mcp --print-config
 | `get_artifact` | `artifact_id` | 실제 저장된 결과물 본문 조회 |
 | `list_opportunities` | 없음 | 저장된 기회와 출처 최대 500건 조회 |
 | `discover` | `sources`, 선택 `keyword/page/per_page` | 정부24·공개 GitHub 응답 수집·저장 |
+| `prepare_github_issue` | `issue_url`, 선택 `prepare_draft` | 공개 GitHub 과업 한 건 저장·평가, 체크리스트, 작성 맥락 또는 저장본 참조 |
 | `add_opportunity` | `request`: `OpportunityInput` | 사용자가 제공한 실제 원문을 `user_provided`로 등록 |
 | `assess_opportunity` | `opportunity_id`, `request`: `AssessmentRequest` | 원문 대조 인용·금액·조건을 클라이언트 진술로 기록 |
 | `plan` | `request`: `RunRequest` | LangGraph로 조건·자본·시간을 검토하고 계획 저장 |

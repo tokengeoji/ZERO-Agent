@@ -22,7 +22,7 @@ from .documents import (
     _sources,
 )
 from .models import Opportunity, utcnow
-from .store import Store
+from .store import GITHUB_INACTIVE_KEY, Store, opportunity_revision
 
 MAX_DATA_BYTES = 48 * 1024
 MAX_CONTENT_BYTES = 64 * 1024
@@ -82,9 +82,9 @@ def _opportunity(conn: sqlite3.Connection, opportunity_id: str) -> Opportunity:
         raise ValueError("저장된 기회 자료 형식을 확인할 수 없습니다.") from None
 
 
-def _source_fingerprint(opportunity: Opportunity) -> str:
-    # Hash the full record, including updates to source URLs/metadata; never return those raw fields.
-    return _digest(opportunity.model_dump(mode="json"))
+def _source_fingerprints(opportunity: Opportunity) -> tuple[str, str]:
+    # Older documents stored the full-record hash. Accept it only for an unchanged snapshot.
+    return _digest(opportunity_revision(opportunity)), _digest(opportunity.model_dump(mode="json"))
 
 
 def _bounded_sources(opportunity: Opportunity) -> tuple[dict, dict[str, str]]:
@@ -200,7 +200,7 @@ class ClientPreparationService:
     @staticmethod
     def _check_source(conn, request: dict) -> None:
         current = _opportunity(conn, request["opportunity_id"])
-        if _source_fingerprint(current) != request["source_fingerprint"]:
+        if request["source_fingerprint"] not in _source_fingerprints(current):
             raise ValueError("원문 자료가 변경되었습니다. 최신 자료로 준비 요청을 다시 만드세요.")
 
     @staticmethod
@@ -229,31 +229,62 @@ class ClientPreparationService:
             key_hash, request_id, payload_hash, _json(artifact),
         ))
 
-    def prepare(self, opportunity_id: str, mode: str = "draft") -> dict:
+    def prepare(
+        self, opportunity_id: str, mode: str = "draft", *,
+        resume: bool = False, expected_revision: dict | None = None,
+    ) -> dict:
         if mode not in {"draft", "checklist"}:
             raise ValueError("준비 모드는 draft 또는 checklist여야 합니다.")
         with self.store.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             opportunity = _opportunity(conn, opportunity_id)
-            data, source_map = _bounded_sources(opportunity)
-            payload = {
-                "opportunity_id": opportunity.id, "mode": mode,
-                "source_fingerprint": _source_fingerprint(opportunity),
-                "DATA": data, "source_map": source_map,
-            }
+            if opportunity.source == "github" and opportunity.metadata.get(GITHUB_INACTIVE_KEY) in ("closed", "no_bounty"):
+                raise ValueError("GitHub 원문을 다시 확인한 결과 현재 참여 준비를 진행할 수 없습니다.")
+            if expected_revision is not None and opportunity_revision(opportunity) != expected_revision:
+                raise ValueError("확인하는 동안 원문이나 조건이 변경되었습니다. 최신 자료를 다시 확인하세요.")
+            current_fingerprint, legacy_fingerprint = _source_fingerprints(opportunity)
             rows = conn.execute(
                 "SELECT id,payload FROM objects WHERE kind='artifact' "
                 "AND json_extract(payload,'$.kind')='client_assistance' "
                 "AND json_extract(payload,'$.opportunity_id')=? "
-                "AND json_extract(payload,'$.source_fingerprint')=? "
+                "AND json_extract(payload,'$.source_fingerprint') IN (?,?) "
                 "AND json_extract(payload,'$.mode')=? ORDER BY created_at DESC,id LIMIT 5",
-                (opportunity.id, payload["source_fingerprint"], mode),
+                (opportunity.id, current_fingerprint, legacy_fingerprint, mode),
             ).fetchall()
             existing_artifacts = [
                 {"id": row["id"], "status": json.loads(row["payload"])["status"], "next_tool": "get_artifact"}
                 for row in rows
             ]
-            request_id, expires_at = self._create_request(conn, "generation", payload)
+            if resume and existing_artifacts:
+                selected = next(
+                    (item for item in existing_artifacts if item["status"] == "client_reviewed"),
+                    existing_artifacts[0],
+                )
+                return {
+                    "opportunity_id": opportunity.id, "mode": mode, "existing_artifacts": existing_artifacts,
+                    "next_tool": "get_artifact", "next_arguments": {"artifact_id": selected["id"]},
+                }
+            pending = None
+            if resume:
+                pending = conn.execute(
+                    "SELECT r.id,r.expires_at,r.payload FROM client_preparation_requests r "
+                    "WHERE r.purpose='generation' AND r.expires_at>? "
+                    "AND json_extract(r.payload,'$.opportunity_id')=? AND json_extract(r.payload,'$.mode')=? "
+                    "AND json_extract(r.payload,'$.source_fingerprint') IN (?,?) "
+                    "AND NOT EXISTS (SELECT 1 FROM client_preparation_receipts s WHERE s.request_id=r.id) "
+                    "ORDER BY r.created_at DESC,r.id LIMIT 1",
+                    (_utc(utcnow()).isoformat(), opportunity.id, mode, current_fingerprint, legacy_fingerprint),
+                ).fetchone()
+            if pending:
+                request_id, expires_at = pending["id"], pending["expires_at"]
+                data = json.loads(pending["payload"])["DATA"]
+            else:
+                data, source_map = _bounded_sources(opportunity)
+                payload = {
+                    "opportunity_id": opportunity.id, "mode": mode,
+                    "source_fingerprint": current_fingerprint, "DATA": data, "source_map": source_map,
+                }
+                request_id, expires_at = self._create_request(conn, "generation", payload)
         return {
             "request_id": request_id, "opportunity_id": opportunity.id, "mode": mode,
             "DATA": data, "output_schema": AssistanceContent.model_json_schema(),

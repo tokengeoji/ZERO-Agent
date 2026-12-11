@@ -1,8 +1,25 @@
-# ZERO MCP 대회 제출 자료
+# ZERO MCP 공모전 제출 자료
 
-기준: 2026-12-10 KST. 최신 대회 코드 기준은 `31619c7997e3fa2050878c0c15c8dc1a866bad85`(refined-demo)이며 이 브랜치는 제출 문서를 개선한다. 제출 대상은 **기존 AI에 실제 경제활동 자료의 조회·검토·문서 준비·기록을 연결하는 MCP 서버**다. 실행 명령은 `zero-mcp`이며 별도 웹앱이나 서버 LLM 서비스는 출품 구성에 포함하지 않는다.
+공모전 릴리즈 **v0.4.2**의 코드 기준은 [3857b4e](https://github.com/tokengeoji/ZERO-Agent/commit/3857b4e7dd965a8f502ff8b47ef742497b911ffd)이다. 2026년 12월 11일 운영 의존성만 설치한 환경에서 공지 등록, 마감 일정 생성, 잘못된 인용 거부, 준비 문서 저장과 동일 요청 재전송 후 재조회를 확인했다. 자동 테스트 308개와 [GitHub Actions](https://github.com/tokengeoji/ZERO-Agent/actions/runs/48732766666)를 통과했다.
 
-[제출용 기획서 PDF](ZERO-MCP-proposal.pdf) · [외부 기술·자료 증빙 PDF](ZERO-MCP-sources.pdf) · [시연 MP4](zero-mcp-refined-demo.mp4) · [빌더 배포 확인 사항](builder-submission.md)
+| 제출 자료 | 내려받기 |
+|---|---|
+| 기획서 · 3쪽 PDF | [기획서 PDF 다운로드](https://raw.githubusercontent.com/tokengeoji/ZERO-Agent/111c7de743e0449bddec0a718490889da8c88821/docs/submission/ZERO-MCP-proposal.pdf) |
+| 외부 기술·자료 증빙 · 1쪽 PDF | [증빙 PDF 다운로드](https://raw.githubusercontent.com/tokengeoji/ZERO-Agent/111c7de743e0449bddec0a718490889da8c88821/docs/submission/ZERO-MCP-sources.pdf) |
+| 시연 · 1분 48초 | [공개 이슈 처리 시연 영상](https://github.com/tokengeoji/ZERO-Agent/blob/31619c7997e3fa2050878c0c15c8dc1a866bad85/docs/submission/zero-mcp-refined-demo.mp4) |
+
+영상은 공개 이슈 원문을 사용한 기존 MCP SDK 실행 기록이다. 기획서에는 제출 버전으로 별도 실행한 마감 변경 공지 사례를 담았다.
+
+## 두 차례의 제품 검토
+
+| 검토 관점 | 확인한 문제 | 반영 및 검증 |
+|---|---|---|
+| 1차 · MCP 엔지니어 | 텍스트 처리에 필요 없는 이미지 의존성이 운영 환경에 함께 설치됨 | OCR을 선택 설치로 분리. 운영 환경에서 Pillow와 pytesseract 미설치를 확인한 뒤 24개 도구 조회와 텍스트 처리를 실행 |
+| 1차 · 공모전 심사위원 | 코드 기본 브랜치와 실제 공개 이슈 재사용 시연의 기능 차이 | 이슈 한 건의 조회·재개·종료 상태 처리를 제출 소스에 통합. 문서의 현재 상태와 과거 기록을 구분 |
+| 2차 · 첫 사용자 | 체크리스트에서 마감 시각과 공고별 준비물을 바로 읽기 어려움 | 한국시간 마감과 공고 유형별 준비 항목, 한국어 미확인 상태를 출력. UTC로 입력한 시각과 기한 누락에 대한 회귀 검사 |
+| 2차 · 근거 검토자 | 인용이 없는 날짜를 쓴 문서와 정상 저장을 구분하는 증거가 필요 | 마감이 12일인 공지에서 13일 인용은 거부, 정확한 인용은 저장. 재시도 후 문서 한 건과 같은 ID를 실측 |
+
+참고한 설계는 [GitHub MCP Server](https://github.com/github/github-mcp-server)의 작업 중심 도구 사용법, [Cite-Before-Act MCP](https://huggingface.co/spaces/MCP-1st-Birthday/cite-before-act-mcp)의 실행 전 근거 표시, [Hugging Face Agents Course](https://huggingface.co/learn/agents-course/en/unit4/introduction)의 과제 단위 검증 방식이다. 확인일은 2026년 12월 11일이다. 이번 검토는 개발 과정의 자체 평가다.
 
 ## 자료 위치
 
@@ -17,20 +34,3 @@
 | [외부 기술·데이터](third-party.md) | 사용 기술과 자료의 출처·권리 확인 근거 | 의존성 메타데이터와 출처 기록 |
 | [코드 검증 기록](../verification.md) | 실행한 테스트와 실제 데이터 검증의 구분 | 해당 문서의 최신 실행 결과 기준 |
 
-## 공식 형식과 현재 준비 범위
-
-[양식 공지](https://arena.aifactory.space/bemyagent/notices/57cee8fc-cc17-416a-8d8d-b62a33554801)에 따라 지정 항목을 담은 자유 디자인 PDF를 준비했다. [마감 연장 공지](https://arena.aifactory.space/bemyagent/notices/91b57fb8-a6fa-4cd8-8d01-516e4650193a) 기준 마감은 2026-12-12 15:00 KST다. 영상 원본을 확인했고 운영 엔드포인트는 아직 발급·검증하지 않았다. 마지막 확인 시 대시보드는 0/3이었다. [빌더 배포 확인 사항](builder-submission.md)에서 실제 등록 상태와 검수 근거를 구분한다.
-
-## 발표에서 사용할 핵심 설명
-
-ZERO MCP는 사용 중인 AI가 경제활동 자료를 찾아 읽고 준비 문서를 작성할 때, 실제 데이터 조회와 근거 확인, 결과 저장을 연결한다. 원문에 없는 금액이나 자격을 채우지 않고, 같은 자료로 만든 결과를 다시 찾을 수 있다. 문장 작성은 호스트 AI, 계산·버전 검사·중복 저장 방지는 ZERO가 맡는다.
-
-## 상태를 표시하는 기준
-
-- **구현:** 저장소에 해당 코드와 MCP 도구가 존재한다.
-- **코드 검증:** 명시한 환경과 입력으로 테스트가 통과했다.
-- **실제 데이터 검증:** 실제 원문을 사용했는지, 응답 재생인지 직접 접속인지 구분한다.
-- **실제 호스트 검증:** 특정 AI 클라이언트·모델에서 도구 왕복과 문서 품질을 확인했다.
-- **대회 제출 완료:** 기획서 PDF·영상·빌더 엔드포인트를 제출하고 접수 상태까지 확인했다.
-
-현재 외부 신청·납품·환불·지급은 구현 범위에 없다. 수익 입력 기능은 사용자가 이미 발생한 사실을 신고하는 기록이며, 실제 금융 거래를 독립 검증하거나 돈을 수령하는 기능이 아니다.

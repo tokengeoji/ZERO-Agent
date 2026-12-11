@@ -442,7 +442,7 @@ def create_http_app(
     token = settings.api_auth_token.get_secret_value()
     if not token or not token.strip():
         raise ValueError("MCP HTTP에는 API_AUTH_TOKEN이 반드시 필요합니다.")
-    security = _transport_security(port, public_host)
+    security = _transport_security(port, public_host if public_host is not None else settings.zero_public_host)
     server = create_mcp(settings, store)
     server.settings.transport_security = security
     server.settings.port = port

@@ -134,7 +134,7 @@ uv run --frozen zero-mcp --transport streamable-http --host 127.0.0.1 --port 800
 uv run --frozen zero-mcp --print-access-token
 ```
 
-주소는 `http://127.0.0.1:8001/mcp`다. 외부 공개에는 HTTPS 프록시와 정확한 `--public-host` 설정이 필요하며 정적 Bearer 인증을 지원하는 클라이언트를 사용한다. 이것을 OAuth 서버 또는 대회 빌더 호환 검증으로 표현하지 않는다.
+주소는 `http://127.0.0.1:8001/mcp`다. 외부 공개에는 HTTPS 프록시와 정확한 `ZERO_PUBLIC_HOST` 환경 변수 또는 `--public-host` 설정이 필요하며 정적 Bearer 인증을 지원하는 클라이언트를 사용한다. 이것을 OAuth 서버 또는 대회 빌더 호환 검증으로 표현하지 않는다.
 
 Docker Compose도 웹 대신 HTTP MCP를 실행한다. `docker compose up --build` 후 `docker compose exec zero zero-mcp --print-access-token`으로 운영자 토큰을 확인한다. Docker 실행은 별도 검증 항목이다. [전송·인증 상세](docs/mcp.md)
 
@@ -169,7 +169,7 @@ uv run --frozen pytest -q
 
 ## 8. 대회 제출 자료
 
-2026-12-02 KST 기준 공식 안내는 AI Agent·MCP 출품을 허용하며, 최종 작품의 빌더 배포와 제공 양식 PDF·5분 이내 영상·운영 엔드포인트 제출을 요구한다. 빌더 공개는 12월 4일 예정, 마감은 12월 11일 15:00 KST다. [공식 전용 페이지](https://arena.aifactory.space/bemyagent)
+2026-12-11 KST 확인 기준 마감은 **12월 12일(토) 15:00 KST**다. 공식 빌더에 배포한 운영 엔드포인트, 기획서 PDF, 5분 이내 실제 시연 영상이 필수다. 공식 참고 양식과 다른 형식의 PDF도 필수 내용이 모두 있으면 허용된다. [마감 연장 공지](https://arena.aifactory.space/bemyagent/notices/91b57fb8-a6fa-4cd8-8d01-516e4650193a) · [양식 안내](https://arena.aifactory.space/bemyagent/notices/57cee8fc-cc17-416a-8d8d-b62a33554801) · [빌더 MCP 가이드](https://docs.be-myagent.ai/provider-guide/flow/editor/mcp)
 
 [제출 자료 목차](docs/submission/README.md)에는 제안서 본문, 카테캠 참고 구조와 공식 항목의 연결, 시연 대본, 재현 시나리오, 기술·데이터 사용 근거, 최종 제출 점검표를 묶었다. 실제 확보하지 못한 공식 서식·빌더 주소·영상·측정 결과는 완료로 표시하지 않는다.
 

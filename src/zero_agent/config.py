@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False, env_ignore_empty=True)
 
     data_dir: Path = Path("data")
+    zero_public_host: str | None = None
     api_auth_token: SecretStr = SecretStr("")
     gov24_api_key: SecretStr = SecretStr("")
     github_token: SecretStr = SecretStr("")

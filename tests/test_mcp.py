@@ -569,3 +569,14 @@ async def test_artifact_listing_checks_bounds_and_opportunity_id(tmp_path):
         await server.call_tool("list_artifacts", {"limit": 101})
     with pytest.raises(ToolError):
         await server.call_tool("list_artifacts", {"opportunity_id": "not-an-existing-opportunity"})
+
+
+def test_http_proxy_host_from_environment_and_cli_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("ZERO_PUBLIC_HOST", "release.example.org")
+    settings = settings_for(tmp_path, api_auth_token=FIXTURE_TOKEN)
+    app = create_http_app(settings)
+    assert "release.example.org" in app.security.allowed_hosts
+    assert "https://release.example.org" in app.security.allowed_origins
+    override = create_http_app(settings, public_host="operator.example.org")
+    assert "operator.example.org" in override.security.allowed_hosts
+    assert "release.example.org" not in override.security.allowed_hosts

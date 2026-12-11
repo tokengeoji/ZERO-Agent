@@ -829,3 +829,22 @@ def test_http_proxy_host_from_environment_and_cli_override(tmp_path, monkeypatch
     override = create_http_app(settings, public_host="operator.example.org")
     assert "operator.example.org" in override.security.allowed_hosts
     assert "release.example.org" not in override.security.allowed_hosts
+
+
+def test_public_discovery_only_exposes_handshake_and_tool_metadata(tmp_path):
+    settings = settings_for(tmp_path, api_auth_token=FIXTURE_TOKEN, zero_public_discovery=True)
+    headers = {"Accept": "application/json, text/event-stream"}
+    with TestClient(create_http_app(settings), base_url="http://127.0.0.1:8001", headers=headers) as client:
+        def rpc(method, params):
+            return {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+
+        init = rpc("initialize", {
+            "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}
+        })
+        assert "serverInfo" in client.post("/mcp", json=init).json()["result"]
+        listing = rpc("tools/list", {})
+        assert client.post("/mcp", json=listing).json()["result"]["tools"]
+        call = rpc("tools/call", {"name": "get_artifact", "arguments": {"artifact_id": "example"}})
+        for denied in (call, [listing, call]):
+            assert client.post("/mcp", json=denied).status_code == 401
+        assert client.post("/mcp", json=listing, headers={"Origin": "https://invalid.example"}).status_code == 403

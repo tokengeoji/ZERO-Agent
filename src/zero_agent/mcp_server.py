@@ -1,6 +1,6 @@
 """MCP-only economic opportunity tools sharing one store, source model, and planner.
 
-Default transport is local stdio. HTTP always requires API_AUTH_TOKEN and keeps
+Default transport is local stdio. HTTP tool calls require API_AUTH_TOKEN and keep
 SDK DNS-rebinding protection enabled. This is static bearer authentication, not
 an OAuth implementation or a claim of competition-builder compatibility.
 """
@@ -25,7 +25,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field, ValidationError
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from zero_agent.actions import checklist as make_checklist
 from zero_agent.actions import deadline_calendar
@@ -438,15 +438,51 @@ def create_mcp(settings: Settings | None = None, store: Store | None = None) -> 
     return server
 
 
-class BearerProtectedApp:
-    """Authenticate every HTTP request before parsing MCP messages or opening SSE."""
+async def _public_discovery_receive(receive: Receive) -> Receive | None:
+    """Only pass one bounded metadata request to the stateless MCP transport."""
+    body = bytearray()
+    while True:
+        message = await receive()
+        if message["type"] != "http.request":
+            return None
+        chunk = message.get("body", b"")
+        if len(body) + len(chunk) > 16384:
+            return None
+        body.extend(chunk)
+        if not message.get("more_body"):
+            break
+    try:
+        rpc = json.loads(body)
+    except (ValueError, UnicodeError, RecursionError):
+        return None
+    if not isinstance(rpc, dict) or rpc.get("jsonrpc") != "2.0":
+        return None
+    if rpc.get("method") not in ("initialize", "notifications/initialized", "tools/list"):
+        return None
+    # Give the SDK exactly the same parsed request whose method we authorized.
+    payload = json.dumps(rpc).encode()
+    pending = True
 
-    def __init__(self, app: ASGIApp, token: str, security: TransportSecuritySettings):
+    async def replay() -> Message:
+        nonlocal pending
+        if pending:
+            pending = False
+            return {"type": "http.request", "body": payload, "more_body": False}
+        return await receive()
+
+    return replay
+
+
+class BearerProtectedApp:
+    """Protect tool execution and optionally expose only the MCP discovery handshake."""
+
+    def __init__(self, app: ASGIApp, token: str, security: TransportSecuritySettings, public_discovery: bool = False):
         if not token or not token.strip():
             raise ValueError("MCP HTTP에는 API_AUTH_TOKEN이 반드시 필요합니다.")
         self.app = app
         self._token = token.encode("utf-8")
         self.security = security
+        self.public_discovery = public_discovery
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -459,6 +495,11 @@ class BearerProtectedApp:
             and auth_values[0].startswith(b"Bearer ")
             and hmac.compare_digest(auth_values[0][7:], self._token)
         )
+        if self.public_discovery and not auth_values and scope["method"] == "POST" and scope["path"] == "/mcp":
+            discovery_receive = await _public_discovery_receive(receive)
+            if discovery_receive is not None:
+                receive = discovery_receive
+                authenticated = True
         if not authenticated:
             response = JSONResponse(
                 {"error": "API_AUTH_TOKEN을 Bearer 인증으로 전달하세요."},
@@ -508,7 +549,7 @@ def create_http_app(
     server = create_mcp(settings, store)
     server.settings.transport_security = security
     server.settings.port = port
-    return BearerProtectedApp(server.streamable_http_app(), token, security)
+    return BearerProtectedApp(server.streamable_http_app(), token, security, settings.zero_public_discovery)
 
 
 def local_client_configuration() -> dict:
